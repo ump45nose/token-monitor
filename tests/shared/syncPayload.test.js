@@ -32,21 +32,23 @@ test('syncPayload preserves nullish inputs', () => {
   assert.equal(syncPayload(undefined), undefined);
 });
 
-test('oversized model timing detail is omitted before session detail without mutating the source', () => {
+test('a Today timing map that cannot fit is omitted as a unit and sessions can use the space', () => {
   const modelThroughput = Object.fromEntries(Array.from({ length: 13000 }, (_, i) => [
     `model-${i}-${'x'.repeat(20)}`, { timedTokens: 1, timedOutputTokens: 1, timedDurationMs: 1 }
   ]));
   const today = { totalTokens: 13000, outputTokens: 13000, timedTokens: 13000, timedOutputTokens: 13000, timedDurationMs: 13000,
     modelThroughput, sessions: { 'codex:s1': { client: 'codex', sessionId: 's1', totalTokens: 13000 } } };
-  const summary = { deviceId: 'a', today, month: today, allTime: today };
-  const serialized = serializeSyncPayload(summary);
-  assert.ok(serialized.bytes <= SYNC_PAYLOAD_BUDGET_BYTES);
+  const projects = { keep: { label: 'Keep', tokens: 13000 } };
+  const summary = { deviceId: 'a', today, month: today, allTime: { ...today, projects } };
+  const serialized = serializeSyncPayload(summary, { maxBytes: 1024 });
+  assert.ok(serialized.bytes <= 1024);
   for (const name of ['today', 'month', 'allTime']) {
     assert.equal(Object.hasOwn(serialized.payload[name], 'modelThroughput'), false);
     assert.equal(serialized.payload[name].totalTokens, 13000);
     assert.strictEqual(summary[name].modelThroughput, modelThroughput);
   }
   assert.deepEqual(serialized.payload.today.sessions, today.sessions);
+  assert.deepEqual(serialized.payload.allTime.projects, projects);
   assert.equal(serialized.payload.sessionDetailsOmitted, undefined);
   const { normalizePeriod } = require('../../src/shared/usage');
   assert.equal(normalizePeriod(serialized.payload.today).modelThroughput, undefined);
@@ -216,7 +218,7 @@ test('syncPayload keeps component detail for fixed ranges without carrying it ac
   assert.equal(summary.history.daily[0].tokenComponentsAvailable, true);
 });
 
-test('serializeSyncPayload drops additive History components before existing payload detail', () => {
+test('serializeSyncPayload trims History breakdowns while preserving daily headline components', () => {
   const row = {
     date: '2026-08-13',
     tokens: 100,
@@ -251,8 +253,10 @@ test('serializeSyncPayload drops additive History components before existing pay
   const compact = serializeSyncPayload(summary, { maxBytes: full.bytes - 1 });
 
   assert.ok(compact.bytes <= full.bytes - 1);
-  assert.equal(Object.hasOwn(compact.payload.history.daily[0], 'tokenComponentsAvailable'), false);
-  assert.equal(Object.hasOwn(compact.payload.history.daily[0], 'unclassifiedTokens'), false);
+  assert.equal(compact.payload.history.daily[0].tokenComponentsAvailable, true);
+  assert.equal(compact.payload.history.daily[0].unclassifiedTokens, 0);
+  assert.equal(compact.payload.history.daily[0].cacheReadTokens, 60);
+  assert.equal(Object.hasOwn(compact.payload.history.daily[0].perClient.claude, 'cacheReadTokens'), false);
   assert.ok(compact.payload.today.sessions.keep);
   assert.ok(compact.payload.month.sessions.keep);
   assert.ok(compact.payload.allTime.projects.keep);
@@ -326,7 +330,7 @@ test('serializeSyncPayload keeps payload reductions monotonic across components 
 
   assert.ok(compact.bytes <= maxBytes);
   assert.equal(compact.payload.allTimeProjectsOmitted, true);
-  assert.equal(Object.hasOwn(compact.payload.history.daily[0], 'tokenComponentsAvailable'), false);
+  assert.equal(compact.payload.history.daily[0].tokenComponentsAvailable, true);
   assert.equal(Object.hasOwn(compact.payload.history.daily[0].perClient['client-0'], 'cacheReadTokens'), false);
 });
 
@@ -454,7 +458,8 @@ test('postSyncPayload retries a legacy 413 once without all-time projects', asyn
   assert.equal(Object.hasOwn(bodies[0].allTime, 'projects'), true);
   assert.equal(Object.hasOwn(bodies[1].allTime, 'projects'), false);
   assert.equal(bodies[0].history.daily[0].tokenComponentsAvailable, true);
-  assert.equal(Object.hasOwn(bodies[1].history.daily[0], 'tokenComponentsAvailable'), false);
+  assert.equal(bodies[1].history.daily[0].tokenComponentsAvailable, true);
+  assert.equal(bodies[1].history.daily[0].cacheReadTokens, 5);
   assert.equal(payload.allTimeProjectsOmitted, true);
   assert.equal(logs.length, 1);
 });
@@ -475,7 +480,7 @@ test('postSyncPayload retries a legacy 413 when only History components can be r
         daily: [{
           date: '2026-08-13', tokens: 100, cacheReadTokens: 60,
           cacheWriteTokens: 10, outputTokens: 20,
-          tokenComponentsAvailable: true, perClient: {}, perModel: {}
+          tokenComponentsAvailable: true, perClient: { codex: { tokens: 100, cacheReadTokens: 60 } }, perModel: {}
         }]
       },
       allTime: { totalTokens: 100 }
@@ -486,7 +491,7 @@ test('postSyncPayload retries a legacy 413 when only History components can be r
   assert.equal(retried, true);
   assert.equal(bodies.length, 2);
   assert.equal(bodies[0].history.daily[0].tokenComponentsAvailable, true);
-  assert.equal(Object.hasOwn(bodies[1].history.daily[0], 'tokenComponentsAvailable'), false);
+  assert.equal(bodies[1].history.daily[0].tokenComponentsAvailable, true);
 });
 
 test('postSyncPayload retries a 413 within the legacy 1 MiB budget', async () => {
@@ -526,7 +531,7 @@ test('postSyncPayload retries a 413 within the legacy 1 MiB budget', async () =>
   assert.ok(payload.sessionDetailsOmitted.month > 0);
 });
 
-test('postSyncPayload reports the actual reduced size after budget omission', async () => {
+test('postSyncPayload fits oversized projects without logging inline omission', async () => {
   let postedBody = '';
   const logs = [];
   const { payload } = await postSyncPayload(async (_url, options) => {
@@ -545,7 +550,8 @@ test('postSyncPayload reports the actual reduced size after budget omission', as
 
   const postedBytes = Buffer.byteLength(postedBody, 'utf8');
   assert.equal(payload.allTimeProjectsOmitted, true);
-  assert.equal(logs[0], `all-time project breakdown omitted; payload reduced to ${postedBytes} bytes (budget ${SYNC_PAYLOAD_BUDGET_BYTES})`);
+  assert.ok(postedBytes <= SYNC_PAYLOAD_BUDGET_BYTES);
+  assert.deepEqual(logs, []);
 });
 
 test('serializeSyncPayload keeps totals and projects while bounding large month session detail', () => {
@@ -647,7 +653,7 @@ test('serializeSyncPayload omits an oversized period project rollup as a final f
   assert.equal(Object.keys(summary.month.projects).length, 30);
 });
 
-test('postSyncPayload reports omitted session detail without changing period totals', async () => {
+test('postSyncPayload silently trims inline sessions without changing period totals', async () => {
   const sessionCount = 6000;
   const sessions = Object.fromEntries(Array.from({ length: sessionCount }, (_, index) => [
     `claude:s${index}`,
@@ -672,7 +678,7 @@ test('postSyncPayload reports omitted session detail without changing period tot
   assert.ok(Buffer.byteLength(JSON.stringify(posted), 'utf8') <= SYNC_PAYLOAD_BUDGET_BYTES);
   assert.deepEqual(posted.sessionDetailsOmitted, payload.sessionDetailsOmitted);
   assert.ok(payload.sessionDetailsOmitted.month > 0);
-  assert.match(logs.at(-1), /^session detail omitted for sync \(month: \d+\)/);
+  assert.deepEqual(logs, []);
 });
 
 

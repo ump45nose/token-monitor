@@ -9,3 +9,5 @@ fix/archive-alias-dedupe                # PR #1671
 fix/antigravity-remember-local-account  # PR #1672
 feat/billing-cycle-range                # PR #1300
 feat/claude-desktop-local               # PR #1126 (slimmed to claude-desktop usage split only)
+fix/headless-daily-session-sync         # headless collectors publish daily session ranges
+fix/history-summary-metrics             # preserve daily speed, session identities and cache counters
