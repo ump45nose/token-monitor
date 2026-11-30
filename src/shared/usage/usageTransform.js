@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { applyArchivedClientUsage } = require('./clientUsageArchive');
 const {
   applySessionDayArchive,
@@ -153,6 +154,22 @@ function createUsageTransform(options = {}) {
         : applySessionDayArchive({ nativeRanges: days, nativeRangeWindows: windows }, archive, {
           now, canonical: true, activeClients: settings.clients
         }).nativeRanges;
+      if (visibleSummary.history?.daily) {
+        visibleSummary.history = {
+          ...visibleSummary.history,
+          daily: visibleSummary.history.daily.map(row => {
+            const native = days[row.date];
+            const period = native?.totalTokens === row.tokens ? native : restored[row.date];
+            const measured = native ? { ...row, timedOutputTokens: native.timedOutputTokens,
+              timedDurationMs: native.timedDurationMs } : row;
+            // Legacy totals without matching daily sessions remain unknown.
+            if (!period || period.totalTokens !== row.tokens || !period.sessions
+              || Object.values(period.sessions).reduce((sum, session) => sum + session.totalTokens, 0) !== period.totalTokens) return measured;
+            const fingerprints = Object.keys(period.sessions).map(key => createHash('sha256').update(key).digest('hex')).sort();
+            return { ...measured, sessionFingerprints: fingerprints, sessionCount: fingerprints.length };
+          })
+        };
+      }
       if (dailySessionsCoverSummary(restored, visibleSummary)) {
         visibleSummary.dailySessionPeriods = Object.fromEntries(Object.entries(restored).map(([day, period]) => [day, {
           ...period,

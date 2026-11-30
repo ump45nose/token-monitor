@@ -49,10 +49,16 @@ test('daily session publication requires matching period and session costs', () 
   source.today.costUsd = 0.1 + 0.2;
   source.today.sessions['codex:c1'].costUsd = 0.1 + 0.2;
   source.dailySessionPeriods[day] = structuredClone(source.today);
-  assert.ok(transform.transform(source).dailySessionPeriods, 'floating point noise does not disable paging');
+  source.history = { daily: [{ date: day, tokens: 100 }] };
+  const projected = transform.transform(source);
+  assert.ok(projected.dailySessionPeriods, 'floating point noise does not disable paging');
+  assert.equal(projected.history.daily[0].sessionCount, 1);
+  assert.match(projected.history.daily[0].sessionFingerprints[0], /^[a-f0-9]{64}$/);
+  assert.equal(source.history.daily[0].sessionCount, undefined, 'the source history remains read-only');
 
   source.month.sessions['codex:c1'].costUsd = 0.31;
   assert.equal(transform.transform(source).dailySessionPeriods, undefined, 'equal tokens do not hide a repriced session');
+  assert.equal(transform.transform(source).history.daily[0].sessionCount, 1, 'known daily metrics survive a legacy month mismatch');
   source.month.sessions['codex:c1'].costUsd = 0.3;
   source.month.costUsd = 0.31;
   assert.equal(transform.transform(source).dailySessionPeriods, undefined, 'period totals also have to match');
