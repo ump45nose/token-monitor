@@ -84,16 +84,15 @@ test('fixed-period menu follows the glass theme and keeps labels left aligned', 
   assert.match(app, /setTimeout\(\(\) => \{[\s\S]*?void loadFixedPeriodHistory\(\{ force: true \}\);[\s\S]*?FIXED_PERIOD_HISTORY_RETRY_MS\)/);
   const refreshStats = app.slice(
     app.indexOf('async function refreshStats'),
-    app.indexOf('function onStatsPush')
+    app.indexOf('async function refreshStatusViewManually')
   );
-  assert.match(refreshStats, /await warmFixedPeriodHistory\(\{[\s\S]*?force: forceFixedPeriodHistory,[\s\S]*?retryFailed: forceFixedPeriodHistory,[\s\S]*?renderOnComplete: false[\s\S]*?\}\);/);
-  assert.match(refreshStats, /statsRenderScheduler\.request\(\);\s*void warmFixedPeriodHistory\(\{[\s\S]*?force: forceFixedPeriodHistory,[\s\S]*?retryFailed: forceFixedPeriodHistory,[\s\S]*?renderOnComplete: false[\s\S]*?\}\);/);
+  assert.match(refreshStats, /await warmFixedPeriodHistory\(fixedPeriodRefresh\);/);
+  assert.match(refreshStats, /statsRenderScheduler\.request\(\);\s*void warmFixedPeriodHistory\(fixedPeriodRefresh\);/);
   const loader = app.slice(app.indexOf('async function performFixedPeriodHistoryLoad'), app.indexOf('function loadFixedPeriodHistory'));
   assert.doesNotMatch(loader, /status: 'loading'[\s\S]*?if \(fixedPeriodRangesApi\.isDerived\(state\.period\)\) render\(\);/);
   assert.match(app, /createLatestRequestCoordinator\(\{/);
   assert.match(app, /function currentCalendarLocale\(\)[\s\S]*?resolveRegionalLocale\(\[\.\.\.preferredLanguages\(\), state\.settings\?\.locale\]\)/);
   assert.match(app, /fixedPeriodSnapshotFromDevices\(state\.period, fixedPeriodSources\(\), \{[\s\S]*?locale: currentCalendarLocale\(\)/);
-  assert.match(app, /force: forceFixedPeriodHistory,[\s\S]*?retryFailed: forceFixedPeriodHistory/);
   assert.match(app, /isDerived\(next\) && state\.fixedPeriodHistoryFailed[\s\S]*?warmFixedPeriodHistory\(\{ retryFailed: true, renderOnComplete: true \}\)/);
   assert.match(app, /fixedPeriodHistorySignature !== signature[\s\S]*?\|\| state\.fixedPeriodHistoryBusy\) \{[\s\S]*?void loadFixedPeriodHistory\(\);/);
   assert.match(boot, /\['today', 'month', 'yesterday', 'week', 'last7', 'last30', 'allTime'\]\.includes\(period\)/);
@@ -229,6 +228,52 @@ test('before the first snapshot every view keeps its shape instead of the static
     assert.equal(state.periodLoadingReason, 't:home.usageCollecting');
     assert.equal(els.breakdown.classList.contains('hidden'), view !== 'loadingRows', breakdown);
     assert.equal(els.totalTokens.textContent, '—');
+  }
+});
+
+test('Limits starts with skeletons in both modes and replaces them as quota data resolves', () => {
+  const source = read('app.js');
+  const provider = { provider: 'codex', status: 'ok', windows: [{ kind: 'session', usedPercent: 25 }] };
+  const panel = { children: [] };
+  const state = { mode: 'local', stats: null, settings: {} };
+  const row = status => ({ status, dataset: {} });
+  const context = {
+    state,
+    els: { limitsPanel: panel },
+    codexAccountControl: { deferRender: () => false, stateSignature: () => [] },
+    enabledLimitProviderSet: () => new Set(['codex']),
+    syncPluginLimitsDemand() {},
+    desktopLimitRecords: () => state.stats?.limits?.providers ?? [],
+    desktopLimitProviders: () => [{ id: 'codex', label: 'Codex' }],
+    providersByLimitProviderId: records => new Map(records.map(record => [record.provider, [record]])),
+    limitProviderOrderApi: { orderedLimitProviders: providers => providers },
+    currentLocale: () => 'en',
+    limitProviderColor: () => '#000',
+    animateCachedLimitBarsFromZero() {},
+    captureLimitResetMotion() {},
+    animateLimitResets() {},
+    storedLimitRowShapes: () => ({}),
+    rememberLimitRowShapes() {},
+    renderLimitProviderPending: () => row('skeleton'),
+    renderLimitProviderSolo: (_id, _label, record) => row(record.status),
+    rendererDom: { reconcileChildren: (element, nodes) => { element.children = nodes; } }
+  };
+  const missing = source.slice(source.indexOf('function missingLimitProviderStatus('), source.indexOf('\nconst {\n  creditsAmount'));
+  const render = source.slice(source.indexOf('function renderLimits('), source.indexOf('function serviceStatusLabel('));
+  vm.runInNewContext(missing + render, context);
+
+  for (const mode of ['local', 'sync']) {
+    Object.assign(state, { mode, stats: null });
+    context.renderLimits();
+    assert.equal(panel.children[0].status, 'skeleton', mode);
+    state.stats = { limits: { providers: [] } };
+    context.renderLimits();
+    assert.equal(panel.children[0].status, mode === 'local' ? 'skeleton' : 'noSyncedData');
+    for (const record of [provider, { ...provider, windows: [], status: 'unavailable' }]) {
+      state.stats.limits.providers = [record];
+      context.renderLimits();
+      assert.equal(panel.children[0].status, record.status);
+    }
   }
 });
 
