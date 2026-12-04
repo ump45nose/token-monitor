@@ -519,6 +519,7 @@ function normalizeHistory(graphData, options = {}) {
 
 function mergeDailyMaps(histories) {
   const byDate = new Map();
+  const measurements = new Map();
   for (const h of histories) {
     for (const d of (h && Array.isArray(h.daily) ? h.daily : [])) {
       const cur = byDate.get(d.date)
@@ -538,6 +539,25 @@ function mergeDailyMaps(histories) {
       addPerClient(cur.perClient, d.perClient, true);
       addPerModel(cur.perModel, d.perModel, true);
       byDate.set(d.date, cur);
+      const rows = measurements.get(d.date) || [];
+      rows.push(d);
+      measurements.set(d.date, rows);
+    }
+  }
+  for (const [date, day] of byDate) {
+    const contributions = measurements.get(date);
+    const rows = contributions.filter(row => num(row.tokens) > 0);
+    if (!rows.length && !contributions.some(row => row.sessionFingerprints || Number.isFinite(row.timedDurationMs))) continue;
+    for (const field of ['timedOutputTokens', 'timedDurationMs']) {
+      if (rows.every(row => Number.isFinite(row[field]) && row[field] >= 0)) {
+        day[field] = rows.reduce((sum, row) => sum + row[field], 0);
+      }
+    }
+    if (rows.every(row => Number.isSafeInteger(row.sessionCount) && row.sessionCount >= 0
+      && Array.isArray(row.sessionFingerprints) && row.sessionFingerprints.length === row.sessionCount
+      && row.sessionFingerprints.every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)))) {
+      day.sessionFingerprints = [...new Set(rows.flatMap(row => row.sessionFingerprints))].sort();
+      day.sessionCount = day.sessionFingerprints.length;
     }
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
