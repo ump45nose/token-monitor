@@ -154,6 +154,8 @@ test('headless projection consumes the full-scan hint without publishing it', t 
       const context = { sessionUsageArchiveEnabled, dryRun, projectsEnabled: false,
         sessionUsageArchive: archive, sessionUsageArchiveStore: store, cursorUsageEvents: undefined,
         sessionUsageArchiveDate, updateSessionUsageArchive, applySessionUsageArchive,
+        usageTransform: createUsageTransform({ store, log: () => {},
+          getSettings: () => ({ projectsEnabled: false, sessionUsageArchiveEnabled }) }),
         readSessionUsageArchiveSnapshot: () => archive };
       vm.runInNewContext(body, context);
       const current = { ...summary(20, LATER), today: period(null), sessionUsageArchiveFullScan: true };
@@ -180,6 +182,7 @@ test('headless capture failure preserves committed usage and publication until r
   const body = source.slice(start, source.indexOf('\n}\n', start) + 3);
   const context = { sessionUsageArchiveEnabled: true, dryRun: false, projectsEnabled: false,
     sessionUsageArchiveStore: store, sessionUsageArchiveDate, applySessionUsageArchive,
+    usageTransform: createUsageTransform({ store, log: () => {}, getSettings: () => ({ projectsEnabled: false }) }),
     console: { error() {} } };
   vm.runInNewContext(body, context);
   const { runAgent } = require('../../src/agent/runtime');
