@@ -20,10 +20,9 @@ const { createSyncPayloadUploader } = require('../shared/syncPayload');
 const postSyncPayload = createSyncPayloadUploader();
 const { createAgentTitleSync } = require('./titleSync');
 const { HUB_RESPONSE_HEADER, HUB_RESPONSE_MINIMAL } = require('../shared/hubProtocol');
-const { applyProjectRollups } = require('../shared/usage');
+const { createUsageTransform } = require('../shared/usage/usageTransform');
 const { runAgent, runAgentOnce } = require('./runtime');
 const {
-  applySessionUsageArchive,
   sessionUsageArchiveDate,
   updateSessionUsageArchive
 } = require('../shared/usage/sessionUsageArchive');
@@ -133,11 +132,21 @@ const limitsOptions = {
 let sessionUsageArchive;
 const cursorUsageEvents = createCursorUsageEventIndex();
 const sessionUsageArchiveStore = dryRun ? null : createSessionUsageArchiveStore({ cursorUsageEvents });
+const usageTransform = createUsageTransform({
+  getSettings: () => ({
+    clients,
+    projectsEnabled,
+    sessionUsageArchiveEnabled,
+    // typeof is safe when this function is eval'd without the module binding
+    // (sessionUsageArchiveLive.test.js); the agent module always has it.
+    claudeDesktopSplitEnabled: typeof claudeDesktopSplitEnabled === 'undefined' ? true : claudeDesktopSplitEnabled
+  }),
+  store: sessionUsageArchiveStore
+});
 
 function summaryWithSessionUsageArchive(summary, now = new Date()) {
-  let visibleSummary = summary;
+  const archiveDate = sessionUsageArchiveDate(summary, now);
   if (sessionUsageArchiveEnabled) {
-    const archiveDate = sessionUsageArchiveDate(summary, now);
     if (dryRun) {
       sessionUsageArchive = updateSessionUsageArchive(
         sessionUsageArchive || readSessionUsageArchiveSnapshot(),
@@ -153,16 +162,8 @@ function summaryWithSessionUsageArchive(summary, now = new Date()) {
       }
       sessionUsageArchive = result.archive;
     }
-    visibleSummary = applySessionUsageArchive(summary, sessionUsageArchive, {
-      now: archiveDate,
-      // typeof is safe when this function is eval'd without the module binding
-      // (sessionUsageArchiveLive.test.js); the agent module always has it.
-      claudeDesktopSplitEnabled: typeof claudeDesktopSplitEnabled === 'undefined' ? true : claudeDesktopSplitEnabled,
-      canonical: !dryRun
-    });
   }
-  delete visibleSummary.sessionUsageArchiveFullScan;
-  return projectsEnabled ? applyProjectRollups(visibleSummary) : visibleSummary;
+  return usageTransform.project(summary, sessionUsageArchive, archiveDate);
 }
 
 const titleSyncNegotiator = createAgentTitleSync({ dataDir: path.dirname(pidFilePath()), fetchFn: fetch });
