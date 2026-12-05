@@ -170,8 +170,28 @@ jobs:
           notes="Vincent build of Token Monitor on upstream [$UPSTREAM_TAG](https://github.com/Javis603/token-monitor/releases/tag/$UPSTREAM_TAG), built from [vincent/release@${SHA:0:8}](https://github.com/$GITHUB_REPOSITORY/commit/$SHA). The branch list is vincent/branches.txt on vincent/release-tools.
 
           macOS arm64 only, ad-hoc signed and not notarized: open it once with right-click > Open, or clear the quarantine flag."
-          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$SHA" \
-            --title "Token Monitor $VERSION (Vincent build on $UPSTREAM_TAG)" --notes "$notes" --latest "${files[@]}"
+          # Every run of the integrate job rebuilds the same version from the same
+          # commit, so a release that already exists is the one this run would
+          # publish: rerunning the macos job after a runner outage or a failure
+          # later in the job must not fail on the existing tag. Only the assets
+          # that are missing are uploaded, so an interrupted upload is completed
+          # and a published version keeps the files it was released with.
+          if ! gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$SHA" \
+              --title "Token Monitor $VERSION (Vincent build on $UPSTREAM_TAG)" --notes "$notes" --latest "${files[@]}"
+          else
+            published="$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            missing=()
+            for file in "${files[@]}"; do
+              grep -qxF "$(basename "$file")" <<<"$published" || missing+=("$file")
+            done
+            if [ ${#missing[@]} -eq 0 ]; then
+              echo "Release v$VERSION already has every asset; nothing to publish." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Release v$VERSION already exists; uploading ${#missing[@]} missing asset(s)." >> "$GITHUB_STEP_SUMMARY"
+              gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" "${missing[@]}"
+            fi
+          fi
 
       - name: Open an issue
         if: failure()
