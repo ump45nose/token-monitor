@@ -497,7 +497,6 @@ const {
   normalizeWindowsDockBackdropMode
 } = require('./windowsBackdropMode');
 const { refreshWindowsBackdrop, syncWindowsBackdrop, windowsAccentActive, windowsBackdropFallback } = require('./windowsBackdrop');
-const { attachWindowsAccentDrag } = require('./windowsAccentDrag');
 const {
   isLiquidGlassBackdrop,
   liquidGlassStyle,
@@ -6353,6 +6352,7 @@ function edgeDockCellsFor(visibleStats, items = settings?.edgeDockItems, options
     syncActive: syncProvenanceActive(),
     items,
     showCodexAdditionalLimits: settings?.showCodexAdditionalLimits,
+    limitProviderHiddenItems: settings?.limitProviderHiddenItems,
     codexManagedAccounts: codexAccountsForRenderer(),
     activeCodexAccountId: codexPresentationPendingAccountId || codexPresentationActiveAccountId,
     limitsEnabled: settings?.limitsEnabled !== false,
@@ -8024,7 +8024,6 @@ function createWindow(boundsOverride, options = {}) {
   const popoverReveal = options.popoverReveal;
   mainWindowPopoverReveal = popoverReveal || null;
   mainWindowChrome = { collapsedFloatingBubble };
-  if (!collapsedFloatingBubble) attachWindowsAccentDrag(win, screen, () => !settings?.trayMode && windowsAccentActive(win));
   applyMacSpaceBehavior();
   applyWindowsChrome(win, { round: true });
   suppressLinuxSystemContextMenu(win);
