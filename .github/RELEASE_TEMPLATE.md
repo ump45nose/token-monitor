@@ -5,27 +5,28 @@
 <!-- app-update-notes:en:start -->
 ### Added
 
-- **Edge Dock quota history:** See an account’s quota trend and 14 days of daily usage below its quota bars. Go to Settings → Window → Edge Dock → Items & indicators → Quota history to choose **On hover** (default), **On click**, or **Off**. (#1810)
+- In Dashboard **Trends**, select one or more tools or models to filter the chart and daily breakdown. (#1778)
+- In Dashboard settings, group the **usage bar** by AI tool or token type. The overview shows input, cache reads, cache writes, and output separately. (#1864)
 
 ### Improved
 
-- **macOS background performance:** Reduces idle processing when the Edge Dock is hidden or the Notch is collapsed. (#1819)
-- **Antigravity usage collection:** Reduces unnecessary background refreshes and disk writes. (#1820)
+- Opening the **Dashboard** shows the current live rate and up to five minutes of recent history. (#1863)
+- **ERNIE** models show their own icon and color in desktop usage views and the macOS Widget. (#1862)
+- Optimized dragging the floating **Widget** with Accent Blur enabled on Windows 10. (#1848)
 
 ### Fixed
 
-- **Notch on macOS:** Keeps the panel in place when switching Spaces. (#1827)
-- **MiniMax (International):** Restores service status in the Status view. (#1822)
-- **Limits at startup:** Shows loading placeholders while waiting for the first data, replacing the temporary “Unavailable” message. (#1829)
-- **Startup appearance:** The Widget and Dashboard use the system’s light or dark colors until saved appearance settings load. (#1831)
+- **Headless agents** sync daily session and project usage to Hubs that support daily breakdowns. (#1869)
+- Long plan names in **Edge Dock** no longer clip quota bars or remaining percentages. (#1871)
+- Hovering over the **Codex reset forecast** in Limits or Edge Dock no longer opens quota history. (#1873)
 <!-- app-update-notes:en:end -->
 ## Download
 
-- **macOS Apple Silicon** — [Token-Monitor-0.105.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.105.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-x64.dmg)
-- **Windows Installer** — [Token-Monitor-Setup-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-Setup-0.105.0.exe) (recommended)
-- **Windows Portable** — [Token-Monitor-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.exe) (no install required)
-- **Linux x64** — [Token-Monitor-0.105.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.107.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.107.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-x64.dmg)
+- **Windows Installer** — [Token-Monitor-Setup-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-Setup-0.107.0.exe) (recommended)
+- **Windows Portable** — [Token-Monitor-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.exe) (no install required)
+- **Linux x64** — [Token-Monitor-0.107.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.AppImage)
 
 <details>
 <summary><strong>First launch and other notes</strong></summary>
@@ -62,28 +63,29 @@ Tokscale is bundled with this app and updated through Token Monitor releases. Se
 <!-- app-update-notes:zh:start -->
 ### 新增
 
-- **侧边栏额度历史：** 在账号的额度条下方展开趋势和近 14 天的每日用量。前往「设置 → 窗口 → 侧边栏 → 项目与状态 → 额度历史」，可选择「鼠标悬停」（默认）、「点击打开」或「关闭」。 （#1810）
+- 在仪表板的**趋势**中，可选择一个或多个工具或模型，筛选图表和每日明细。 （#1778）
+- 仪表板设置支持按 AI 工具或 Token 类型对**用量条**分段。总览会分别显示输入、缓存读取、缓存写入和输出。 （#1864）
 
 ### 改进
 
-- **macOS 后台性能：** 侧边栏隐藏或刘海面板收起时，减少空闲状态下的资源占用。 （#1819）
-- **Antigravity 用量采集：** 减少不必要的后台刷新和磁盘写入。 （#1820）
+- 打开**仪表板**即可看到当前实时速率，以及过去五分钟内已有的记录。 （#1863）
+- **ERNIE** 模型在桌面版用量视图和 macOS 小组件中显示专属图标与配色。 （#1862）
+- 优化了 Windows 10 上启用 Accent Blur 时拖动**悬浮主窗口**的表现。 （#1848）
 
 ### 修复
 
-- **macOS 刘海面板：** 切换桌面空间时保持在原位。 （#1827）
-- **MiniMax (International)：** 恢复「状态」页面上的服务状态显示。 （#1822）
-- **启动时的额度显示：** 等待首批数据时显示加载占位，避免短暂显示「暂不可用」。 （#1829）
-- **启动外观：** 主窗口和仪表板在读取已保存的外观设置前，先使用系统的浅色或深色配色。 （#1831）
+- **无界面 Agent** 会将每日会话和项目用量同步到支持每日明细的 Hub。 （#1869）
+- 套餐名称较长时，**侧边栏**的额度条和剩余百分比不再被裁切。 （#1871）
+- 在额度页面或侧边栏将鼠标悬停在 **Codex 重置预测**上时，不再打开额度历史。 （#1873）
 <!-- app-update-notes:zh:end -->
 
 ## 下载
 
-- **macOS Apple Silicon** — [Token-Monitor-0.105.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.105.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-x64.dmg)
-- **Windows 安装版** — [Token-Monitor-Setup-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-Setup-0.105.0.exe)（推荐）
-- **Windows 便携版** — [Token-Monitor-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.exe)（免安装）
-- **Linux x64** — [Token-Monitor-0.105.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.107.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.107.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-x64.dmg)
+- **Windows 安装版** — [Token-Monitor-Setup-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-Setup-0.107.0.exe)（推荐）
+- **Windows 便携版** — [Token-Monitor-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.exe)（免安装）
+- **Linux x64** — [Token-Monitor-0.107.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.AppImage)
 
 <details>
 <summary><strong>首次启动与其他说明</strong></summary>
@@ -114,7 +116,7 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 ---
 
 <details>
-<summary><strong>Full Changelog:</strong> <a href="https://github.com/Javis603/token-monitor/compare/v0.104.0...v0.105.0">v0.104.0...v0.105.0</a></summary>
+<summary><strong>Full Changelog:</strong> <a href="https://github.com/Javis603/token-monitor/compare/v0.106.0...v0.107.0">v0.106.0...v0.107.0</a></summary>
 
 <!-- github-generated-release-notes -->
 
@@ -133,28 +135,29 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 <!-- app-update-notes:zh-TW:start -->
 ### 新增
 
-- **側邊欄額度歷史：** 可在帳號的額度條下方展開趨勢及最近 14 天的每日用量。到「設定 → 視窗 → 側邊欄 → 項目與狀態 → 額度歷史」，可選擇「滑鼠懸停」（預設）、「點擊開啟」或「關閉」。 （#1810）
+- 在儀表板的**趨勢**中，可選取一或多個工具或模型，篩選圖表與每日明細。 （#1778）
+- 儀表板設定支援按 AI 工具或 Token 類型將**用量條**分段。總覽會分別顯示輸入、快取讀取、快取寫入與輸出。 （#1864）
 
 ### 改進
 
-- **macOS 背景效能：** 側邊欄隱藏或瀏海面板收合時，減少閒置時的資源用量。 （#1819）
-- **Antigravity 用量收集：** 減少不必要的背景更新與磁碟寫入。 （#1820）
+- 開啟**儀表板**時，即可看到目前的即時速度，以及過去五分鐘內已有的紀錄。 （#1863）
+- **ERNIE** 模型在桌面版用量畫面與 macOS 小工具中顯示專屬圖示與配色。 （#1862）
+- 改善 Windows 10 啟用 Accent Blur 時拖曳**浮動主視窗**的效能。 （#1848）
 
 ### 修復
 
-- **macOS 瀏海面板：** 切換桌面空間時維持在原位。 （#1827）
-- **MiniMax (International)：** 恢復「狀態」頁面的服務狀態顯示。 （#1822）
-- **啟動時的額度顯示：** 等候首批資料時顯示載入中的佔位畫面，避免短暫顯示「暫不可用」。 （#1829）
-- **啟動外觀：** 主視窗與儀表板在載入已儲存的外觀設定前，先套用系統的淺色或深色配色。 （#1831）
+- **無介面 Agent** 會將每日工作階段與專案用量同步至支援每日明細的 Hub。 （#1869）
+- 方案名稱較長時，**側邊欄**的額度條與剩餘百分比不再被裁切。 （#1871）
+- 在額度頁面或側邊欄將游標移到 Codex 的**重置預測**上時，不再開啟額度歷史。 （#1873）
 <!-- app-update-notes:zh-TW:end -->
 
 ## 下載
 
-- **macOS Apple Silicon** — [Token-Monitor-0.105.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.105.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-x64.dmg)
-- **Windows 安裝版** — [Token-Monitor-Setup-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-Setup-0.105.0.exe)（推薦）
-- **Windows 便攜版** — [Token-Monitor-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.exe)（免安裝）
-- **Linux x64** — [Token-Monitor-0.105.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.107.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.107.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-x64.dmg)
+- **Windows 安裝版** — [Token-Monitor-Setup-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-Setup-0.107.0.exe)（推薦）
+- **Windows 便攜版** — [Token-Monitor-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.exe)（免安裝）
+- **Linux x64** — [Token-Monitor-0.107.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.AppImage)
 
 </details>
 
@@ -168,28 +171,29 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 <!-- app-update-notes:ko:start -->
 ### 추가
 
-- **가장자리 도크의 한도 기록:** 계정의 한도 막대 아래에서 추이와 최근 14일간의 일별 사용량을 볼 수 있습니다. 설정 → 창 → 가장자리 도크 → 항목 및 상태 → 한도 기록에서 ‘마우스를 올리면’(기본값), ‘클릭 시’, ‘끄기’를 선택할 수 있습니다. (#1810)
+- 대시보드 **추이**에서 도구나 모델을 하나 이상 선택해 차트와 일별 내역을 필터링할 수 있습니다. (#1778)
+- 대시보드 설정에서 **사용량 막대**를 AI 도구 또는 토큰 유형별로 분류할 수 있습니다. 개요에는 입력, 캐시 읽기, 캐시 쓰기, 출력이 각각 표시됩니다. (#1864)
 
 ### 개선
 
-- **macOS 백그라운드 성능:** 가장자리 도크가 숨겨져 있거나 노치 패널이 접혀 있을 때 리소스 사용량을 줄였습니다. (#1819)
-- **Antigravity 사용량 수집:** 불필요한 백그라운드 새로 고침과 디스크 쓰기를 줄였습니다. (#1820)
+- 대시보드를 열면 현재 **실시간 속도**와 최근 5분 이내의 기록이 바로 표시됩니다. (#1863)
+- 데스크톱 사용량 화면과 macOS 위젯에 **ERNIE** 모델 전용 아이콘과 색상이 표시됩니다. (#1862)
+- Windows 10에서 Accent Blur를 켠 **플로팅 위젯**을 드래그할 때의 처리 부담을 줄였습니다. (#1848)
 
 ### 수정
 
-- **macOS 노치 패널:** 스페이스를 전환할 때 제자리에 유지됩니다. (#1827)
-- **MiniMax (International):** 상태 화면에서 서비스 상태를 다시 확인할 수 있습니다. (#1822)
-- **시작 시 한도 표시:** 첫 데이터가 도착할 때까지 ‘사용 불가’ 메시지 대신 로딩 표시를 보여 줍니다. (#1829)
-- **시작 시 화면 색상:** 저장된 모양 설정을 불러올 때까지 위젯과 대시보드에 시스템의 라이트 또는 다크 색상을 적용합니다. (#1831)
+- 헤드리스 에이전트에서 **일별 세션 및 프로젝트 사용량**을 일별 내역을 지원하는 Hub에 동기화합니다. (#1869)
+- 요금제 이름이 길어도 **가장자리 도크**의 한도 막대와 남은 비율이 잘리지 않습니다. (#1871)
+- 한도 화면이나 가장자리 도크에서 Codex의 **리셋 예측**에 마우스를 올려도 한도 기록이 열리지 않습니다. (#1873)
 <!-- app-update-notes:ko:end -->
 
 ## 다운로드
 
-- **macOS Apple Silicon** — [Token-Monitor-0.105.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.105.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-x64.dmg)
-- **Windows 설치 버전** — [Token-Monitor-Setup-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-Setup-0.105.0.exe) (권장)
-- **Windows 포터블 버전** — [Token-Monitor-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.exe) (설치 필요 없음)
-- **Linux x64** — [Token-Monitor-0.105.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.107.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.107.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-x64.dmg)
+- **Windows 설치 버전** — [Token-Monitor-Setup-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-Setup-0.107.0.exe) (권장)
+- **Windows 포터블 버전** — [Token-Monitor-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.exe) (설치 필요 없음)
+- **Linux x64** — [Token-Monitor-0.107.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.AppImage)
 
 </details>
 
@@ -203,28 +207,29 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 <!-- app-update-notes:ja:start -->
 ### 追加
 
-- **エッジドックの上限の履歴:** アカウントの上限バーの下に、推移と直近 14 日間の日別使用量を表示できます。設定 → ウィンドウ → エッジドック → 項目と状態 → 上限の履歴で「ホバー時」（既定）、「クリック時」、「オフ」を選べます。 (#1810)
+- ダッシュボードの**トレンド**でツールやモデルを選び、グラフと日別の内訳を絞り込めます。複数選択にも対応しています。 (#1778)
+- ダッシュボード設定で、**使用量バー**を AI ツール別またはトークンの種類別に表示できます。概要には入力、キャッシュ読み取り、キャッシュ書き込み、出力が個別に表示されます。 (#1864)
 
 ### 改善
 
-- **macOS のバックグラウンド負荷:** エッジドックを非表示にしているときや、ノッチパネルを折りたたんでいるときの負荷を抑えました。 (#1819)
-- **Antigravity の使用量収集:** 不要なバックグラウンド更新とディスクへの書き込みを減らしました。 (#1820)
+- ダッシュボードを開くと、現在の**リアルタイム速度**と直近 5 分以内の履歴がすぐに表示されます。 (#1863)
+- デスクトップ版の使用量画面と macOS ウィジェットで、**ERNIE** モデルに専用のアイコンと色が表示されます。 (#1862)
+- Windows 10 で Accent Blur を有効にした**フローティングウィジェット**をドラッグする際の処理負荷を軽減しました。 (#1848)
 
 ### 修正
 
-- **macOS のノッチパネル:** Spaces を切り替えても同じ位置に表示されます。 (#1827)
-- **MiniMax (International):** ステータス画面でサービスの稼働状況を再び確認できます。 (#1822)
-- **起動時の上限表示:** 最初のデータが届くまで「利用不可」ではなく、読み込み中の表示にしました。 (#1829)
-- **起動時の配色:** 保存済みの外観設定を読み込むまで、ウィジェットとダッシュボードにシステムのライトまたはダークの配色を適用します。 (#1831)
+- 日別の内訳に対応する Hub に、ヘッドレスエージェントから**セッションとプロジェクトの日別使用量**が同期されます。 (#1869)
+- プラン名が長いと**エッジドック**の上限バーや残りの割合が見切れる問題を修正しました。 (#1871)
+- AI ツール制限やエッジドックで **Codex のリセット予測**にカーソルを合わせても、上限の履歴が開かなくなりました。 (#1873)
 <!-- app-update-notes:ja:end -->
 
 ## ダウンロード
 
-- **macOS Apple Silicon** — [Token-Monitor-0.105.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.105.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0-x64.dmg)
-- **Windows インストーラー** — [Token-Monitor-Setup-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-Setup-0.105.0.exe)（推奨）
-- **Windows ポータブル版** — [Token-Monitor-0.105.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.exe)（インストール不要）
-- **Linux x64** — [Token-Monitor-0.105.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.105.0/Token-Monitor-0.105.0.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.107.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.107.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0-x64.dmg)
+- **Windows インストーラー** — [Token-Monitor-Setup-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-Setup-0.107.0.exe)（推奨）
+- **Windows ポータブル版** — [Token-Monitor-0.107.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.exe)（インストール不要）
+- **Linux x64** — [Token-Monitor-0.107.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.107.0/Token-Monitor-0.107.0.AppImage)
 
 </details>
 

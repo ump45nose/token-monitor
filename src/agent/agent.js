@@ -105,7 +105,7 @@ const usageOptions = {
   projectsEnabled,
   claudeDesktopSplitEnabled,
   nativeRangesEnabled: true,
-  dailySessionSyncEnabled: true,
+  dailySessionSyncEnabled: !dryRun,
   weekStartsOn: SYNC_WEEK_STARTS_ON,
   historyEnabled,
   historyIntervalMs: normalizeHistoryIntervalMs(process.env.TOKEN_MONITOR_HISTORY_INTERVAL_MS),
