@@ -67,6 +67,41 @@ function dailySessionsCoverSummary(days, summary) {
   return true;
 }
 
+function projectDailySessionPeriods(days, summary, archive, { projectsEnabled, ...archiveOptions }) {
+  if (!days) return;
+  const windows = Object.fromEntries(Object.keys(days).map(day => [day, { start: day, end: day }]));
+  const restored = archive
+    ? applySessionDayArchive({ nativeRanges: days, nativeRangeWindows: windows }, archive, archiveOptions).nativeRanges
+    : days;
+  // Daily history rows carry the session identities and counters the Hub needs
+  // to deduplicate uploads. Restore both from the same days the periods come
+  // from, so a summary and its own rows cannot disagree.
+  if (summary.history?.daily) {
+    summary.history = {
+      ...summary.history,
+      daily: summary.history.daily.map(row => {
+        const native = days[row.date];
+        const day = native?.totalTokens === row.tokens ? native : restored[row.date];
+        const measured = native ? { ...row, timedOutputTokens: native.timedOutputTokens,
+          timedDurationMs: native.timedDurationMs } : row;
+        // Legacy totals without matching daily sessions remain unknown.
+        if (!day || day.totalTokens !== row.tokens || !day.sessions
+          || Object.values(day.sessions).reduce((sum, session) => sum + session.totalTokens, 0) !== day.totalTokens) return measured;
+        const fingerprints = Object.keys(day.sessions).map(key => createHash('sha256').update(key).digest('hex')).sort();
+        return { ...measured, sessionFingerprints: fingerprints, sessionCount: fingerprints.length };
+      })
+    };
+  }
+  if (dailySessionsCoverSummary(restored, summary)) {
+    summary.dailySessionPeriods = Object.fromEntries(Object.entries(restored).map(([day, period]) => [day, {
+      ...period,
+      projects: projectsEnabled === false ? {} : projectRollupFromSessions(period.sessions)
+    }]));
+  } else {
+    delete summary.dailySessionPeriods;
+  }
+}
+
 // The widget's usage transform: every collected summary passes through here on
 // its way to DeviceState. It owns the in-memory session archive and reads the
 // settings it depends on through `getSettings()` at call time, so it holds no
@@ -131,6 +166,7 @@ function createUsageTransform(options = {}) {
   // argument because capturing into it is a separate decision, see below.
   function project(summary, archive, now) {
     const settings = getSettings() || {};
+    const archiveOptions = { now, canonical: true, activeClients: settings.clients };
     // Past-day sessions are capture input only; no record carries them.
     const { nativeRangeDays: _days, ...published } = summary;
     const withArchivedClients = applyArchivedClientUsage(published, settings.archivedClientUsage, {
@@ -145,40 +181,11 @@ function createUsageTransform(options = {}) {
           canonical: true,
           canonicalSummary: true,
           mutate: true
-        }), archive, { now, canonical: true, activeClients: settings.clients });
+        }), archive, archiveOptions);
     delete visibleSummary.sessionUsageArchiveFullScan;
-    const days = summary.dailySessionPeriods;
-    if (days) {
-      const windows = Object.fromEntries(Object.keys(days).map(day => [day, { start: day, end: day }]));
-      const restored = settings.sessionUsageArchiveEnabled === false ? days
-        : applySessionDayArchive({ nativeRanges: days, nativeRangeWindows: windows }, archive, {
-          now, canonical: true, activeClients: settings.clients
-        }).nativeRanges;
-      if (visibleSummary.history?.daily) {
-        visibleSummary.history = {
-          ...visibleSummary.history,
-          daily: visibleSummary.history.daily.map(row => {
-            const native = days[row.date];
-            const period = native?.totalTokens === row.tokens ? native : restored[row.date];
-            const measured = native ? { ...row, timedOutputTokens: native.timedOutputTokens,
-              timedDurationMs: native.timedDurationMs } : row;
-            // Legacy totals without matching daily sessions remain unknown.
-            if (!period || period.totalTokens !== row.tokens || !period.sessions
-              || Object.values(period.sessions).reduce((sum, session) => sum + session.totalTokens, 0) !== period.totalTokens) return measured;
-            const fingerprints = Object.keys(period.sessions).map(key => createHash('sha256').update(key).digest('hex')).sort();
-            return { ...measured, sessionFingerprints: fingerprints, sessionCount: fingerprints.length };
-          })
-        };
-      }
-      if (dailySessionsCoverSummary(restored, visibleSummary)) {
-        visibleSummary.dailySessionPeriods = Object.fromEntries(Object.entries(restored).map(([day, period]) => [day, {
-          ...period,
-          projects: settings.projectsEnabled === false ? {} : projectRollupFromSessions(period.sessions)
-        }]));
-      } else {
-        delete visibleSummary.dailySessionPeriods;
-      }
-    }
+    projectDailySessionPeriods(summary.dailySessionPeriods, visibleSummary,
+      settings.sessionUsageArchiveEnabled === false ? null : archive,
+      { ...archiveOptions, projectsEnabled: settings.projectsEnabled });
     return settings.projectsEnabled === false ? visibleSummary : applyProjectRollups(visibleSummary);
   }
 
@@ -229,5 +236,6 @@ function createUsageTransform(options = {}) {
 module.exports = {
   USAGE_TRANSFORM_SETTING_KEYS,
   createUsageTransform,
+  projectDailySessionPeriods,
   usageTransformSettings
 };

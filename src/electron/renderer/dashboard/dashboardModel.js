@@ -2159,6 +2159,77 @@
   }
 
   /**
+   * Give each active workspace one phase for both legs of its route. Shared
+   * devices and grouped sessions have one card, so keep their accents steady
+   * when their routes run at different phases.
+   *
+   * @param {{ devices: any[], hubs: any[], endpoints: any[], devToHub: any[], hubToEnd: any[] } & Record<string, any>} graph
+   * @param {any[]} workspaceCandidates
+   * @param {Map<string, number>} offsets
+   */
+  function assignWorkspaceFlowPhases(graph, workspaceCandidates, offsets) {
+    // Include active workspaces beyond the display cap so ranking changes cannot move their phases.
+    const activeIds = new Set(workspaceCandidates
+      .filter((hub) => hub.activeCount > 0 || hub.activeSessionCount > 0 || hub.raw?.activeDeviceIds?.length > 0)
+      .map((hub) => hub.id));
+    for (const id of offsets.keys()) {
+      if (!activeIds.has(id)) offsets.delete(id);
+    }
+    const newIds = [...activeIds].filter((id) => !offsets.has(id)).sort();
+    if (offsets.size === 0) {
+      const slots = Math.max(4, newIds.length);
+      newIds.forEach((id, index) => offsets.set(id, index / slots));
+    } else if (newIds.length > 0) {
+      const occupied = [...offsets.values()].sort((a, b) => a - b);
+      for (const id of newIds) {
+        // Split the longest gap on the cycle without changing any existing phase.
+        let widest = 0;
+        let startIndex = 0;
+        for (let index = 0; index < occupied.length; index++) {
+          const end = occupied[index + 1] ?? occupied[0] + 1;
+          const gap = end - occupied[index];
+          if (gap > widest) {
+            widest = gap;
+            startIndex = index;
+          }
+        }
+        const midpoint = occupied[startIndex] + widest / 2;
+        const offset = midpoint % 1;
+        occupied.splice(midpoint >= 1 ? 0 : startIndex + 1, 0, offset);
+        offsets.set(id, offset);
+      }
+    }
+
+    const hubPhases = new Map([...offsets].map(([id, offset]) => [id, -1 - offset]));
+    for (const hub of graph.hubs) hub.flowPhase = hubPhases.get(hub.id) ?? 0;
+
+    /** @type {Map<string, number | null>} */
+    const devicePhases = new Map();
+    /** @type {Map<string, number | null>} */
+    const endpointPhases = new Map();
+    /** @param {Map<string, number | null>} phases @param {string} id @param {number} phase */
+    const recordPhase = (phases, id, phase) => {
+      const previous = phases.get(id);
+      phases.set(id, previous === undefined || previous === phase ? phase : null);
+    };
+    for (const edge of graph.devToHub) {
+      edge.flowPhase = edge.active ? hubPhases.get(edge.to) : 0;
+      if (edge.active) recordPhase(devicePhases, edge.from, edge.flowPhase);
+    }
+    for (const edge of graph.hubToEnd) {
+      edge.flowPhase = edge.active ? hubPhases.get(edge.from) : 0;
+      if (edge.active) recordPhase(endpointPhases, edge.to, edge.flowPhase);
+    }
+    for (const device of graph.devices) {
+      device.flowPhase = devicePhases.has(device.id) ? devicePhases.get(device.id) : 0;
+    }
+    for (const endpoint of graph.endpoints) {
+      endpoint.flowPhase = endpointPhases.has(endpoint.id) ? endpointPhases.get(endpoint.id) : 0;
+    }
+    return graph;
+  }
+
+  /**
    * Builds a 3-tier Live Neural Flow graph linking Devices -> Workspaces/Tools -> Sessions/Models.
    * Uses workspace/session data when available and falls back to Tools -> Models.
    *
@@ -2176,7 +2247,8 @@
    *   maxDevices?: number,
    *   maxHubs?: number,
    *   maxEndpoints?: number,
-   *   flowMode?: 'sync' | 'stagger'
+   *   flowMode?: 'sync' | 'stagger',
+   *   workspaceFlowOffsets?: Map<string, number>
    * }} [options]
    */
   function buildTopologyGraph(overview = {}, options = {}) {
@@ -2187,6 +2259,8 @@
     const models = Array.isArray(overview?.models) ? overview.models : [];
     const sessions = Array.isArray(overview?.sessions) ? overview.sessions : [];
     const workspaces = Array.isArray(overview?.workspaces) ? overview.workspaces : [];
+    const workspaceFlowOffsets = options.workspaceFlowOffsets ?? new Map();
+    if (flowMode === 'sync' || (!sessions.length && !workspaces.length)) workspaceFlowOffsets.clear();
 
     /** @param {unknown} val @param {number} fallback */
     const clampCap = (val, fallback) => {
@@ -2279,6 +2353,7 @@
     };
 
     if (devices.length === 0) {
+      workspaceFlowOffsets.clear();
       return {
         mode: 'sessions',
         devices: [],
@@ -2329,6 +2404,10 @@
       // Rank workspace hubs across all sessions/workspaces in scope by live activity then volume.
       /** @type {Map<string, any>} */
       const candidateHubs = new Map();
+      // Active tool colours per device->workspace link, from every session in scope
+      // (not only the visible endpoints) so a link names all the tools running on it.
+      /** @type {Map<string, Set<string>>} */
+      const linkToolColors = new Map();
       for (const s of sessions) {
         const activeHubs = new Set();
         for (const member of s.groupRows?.length ? s.groupRows : [s]) {
@@ -2363,6 +2442,13 @@
             if (client) {
               const color = clientColor(client);
               if (!hub.activeToolColors.includes(color)) hub.activeToolColors.push(color);
+              const devId = resolveSessionDeviceId(member);
+              if (devId) {
+                const linkKey = `${devId}->${hubId}`;
+                const colors = linkToolColors.get(linkKey) || new Set();
+                colors.add(color);
+                linkToolColors.set(linkKey, colors);
+              }
             }
             if (!activeHubs.has(hubId)) {
               activeHubs.add(hubId);
@@ -2578,7 +2664,13 @@
 
       const devToHub = Array.from(devToHubMap.values());
       const maxD2H = devToHub.reduce((mx, e) => Math.max(mx, e.tokens), 0) || 1;
-      for (const edge of devToHub) edge.share = edge.tokens / maxD2H;
+      for (const edge of devToHub) {
+        edge.share = edge.tokens / maxD2H;
+        // Same order as the workspace border gradient, so the primary colour is stable
+        // instead of whichever active session the endpoint loop happened to visit last.
+        edge.toolColors = edge.active ? [...(linkToolColors.get(`${edge.from}->${edge.to}`) || [])].sort() : [];
+        if (edge.toolColors.length) edge.color = edge.toolColors[0];
+      }
 
       const activeEdges = devToHub.filter((e) => e.active).length + hubToEnd.filter((e) => e.active).length;
       const graph = {
@@ -2606,7 +2698,7 @@
           endpoints: Math.max(0, sessions.length - endpoints.length)
         }
       };
-      return flowMode === 'stagger' ? assignTopologyFlowPhases(graph) : graph;
+      return flowMode === 'stagger' ? assignWorkspaceFlowPhases(graph, sortedHubs, workspaceFlowOffsets) : graph;
     }
 
     // Fallback without workspace or session data: Devices -> Tools -> Models.
@@ -2750,6 +2842,78 @@
   }
 
   /**
+   * @param {any} row
+   * @param {'client' | 'model'} axis
+   * @returns {Record<string, any>}
+   */
+  function trendSeriesMap(row, axis) {
+    return (axis === 'model' ? row?.perModel : usageCharts.foldClientMap(row?.perClient)) || {};
+  }
+
+  /**
+   * Project accounting before padding the calendar so an absent day stays
+   * distinct from a recorded day with zero usage for the selected series.
+   * @param {any[]} daily
+   * @param {'client' | 'model'} axis
+   * @param {Set<string>} selected
+   */
+  function filterTrendDaily(daily, axis, selected) {
+    if (!selected.size) return daily;
+    const field = axis === 'model' ? 'perModel' : 'perClient';
+    return daily.map(row => {
+      const entries = Object.entries(trendSeriesMap(row, axis)).filter(([id]) => selected.has(id));
+      let tokens = 0;
+      let cost = 0;
+      let unpricedTokens = 0;
+      for (const [, value] of entries) {
+        tokens += n(value?.tokens);
+        cost += n(value?.cost);
+        unpricedTokens += n(value?.unpricedTokens);
+      }
+      return { date: row.date, tokens, cost, unpricedTokens, [field]: Object.fromEntries(entries) };
+    });
+  }
+
+  /**
+   * @param {any[]} daily
+   * @param {'client' | 'model'} [axis]
+   */
+  function buildDailyLedger(daily, axis = 'client') {
+    return daily
+      .slice()
+      .sort(/** @param {any} a @param {any} b */ (a, b) => String(b?.date || '').localeCompare(String(a?.date || '')))
+      .map(/** @param {any} row @param {number} index @param {any[]} list */ (row, index, list) => {
+        const curDate = String(row?.date || '').slice(0, 10);
+        const prev = list[index + 1];
+        const prevDate = String(prev?.date || '').slice(0, 10);
+        const expectedPrevDate = fixedPeriodRanges?.dayKeyAddDays ? fixedPeriodRanges.dayKeyAddDays(curDate, -1) : '';
+        const isConsecutiveDay = Boolean(expectedPrevDate && prevDate === expectedPrevDate);
+        const prevTokens = n(prev?.tokens);
+        const curTokens = n(row?.tokens);
+        const deltaPercent = isConsecutiveDay && prev && prevTokens > 0 ? ((curTokens - prevTokens) / prevTokens) * 100 : null;
+        const tokensBySeries = Object.fromEntries(Object.entries(axis === 'model' ? row?.perModel || {} : row?.perClient || {})
+          .map(([id, value]) => [id, n(/** @type {any} */ (value)?.tokens)]));
+        const topEntry = Object.entries(axis === 'model' ? tokensBySeries : foldClientNumbers(tokensBySeries))
+          .sort(([, a], [, b]) => b - a)[0];
+        const topId = topEntry && topEntry[1] > 0 ? topEntry[0] : '';
+        const topClient = topId ? {
+          id: topId,
+          label: axis === 'model' ? topId : clientDisplayLabel(topId),
+          color: axis === 'model' ? modelColor(topId) : clientColor(topId)
+        } : null;
+        return {
+          date: curDate,
+          tokens: curTokens,
+          cost: n(row?.cost),
+          unpricedTokens: n(row?.unpricedTokens),
+          topClient,
+          deltaPercent,
+          raw: row
+        };
+      });
+  }
+
+  /**
    * Builds the full overview projection for the selected machine & period.
    *
    * @param {{
@@ -2760,6 +2924,7 @@
    *   settings?: any,
    *   statsMode?: string,
    *   liveRatesByDevice?: Record<string, number>,
+   *   desktopLiveRates?: { all: { sample: any, history: any[] } | null, devices: Record<string, { sample: any, history: any[] }> } | null,
    *   rateSample?: any,
    *   deviceRateSamples?: Record<string, any> | Map<string, any>,
    *   rateSamples?: any[],
@@ -2767,7 +2932,7 @@
    *   syncedPagesLoaded?: boolean,
    *   rateMode?: 'speed' | 'burn',
    *   sessionLabels?: any,
-   *   topology?: { maxDevices?: number, maxHubs?: number, maxEndpoints?: number, flowMode?: 'sync' | 'stagger' },
+   *   topology?: { maxDevices?: number, maxHubs?: number, maxEndpoints?: number, flowMode?: 'sync' | 'stagger', workspaceFlowOffsets?: Map<string, number> },
    *   nowMs?: number
    * }} options
    */
@@ -2956,13 +3121,30 @@
     });
     const quotas = buildQuotaAccounts(stats, settings, nowMs);
 
+    const desktopLiveRates = options.desktopLiveRates;
+    // With only the local machine visible, the device picker is unavailable
+    // and the local and fleet scopes cover the same live usage.
+    const [firstMachine] = fleet.machines;
+    const singleLocalScope = !fleet.isFleetMode && firstMachine?.isLocal && firstMachine.online
+      && settings.liveTokenRateScope === 'device';
+    const rateDeviceId = activeMachine?.deviceId || (singleLocalScope ? firstMachine.deviceId : null);
+    let scopedRate = desktopLiveRates?.all;
+    if (desktopLiveRates && rateDeviceId) {
+      const { devices } = desktopLiveRates;
+      scopedRate = Object.hasOwn(devices, rateDeviceId) ? devices[rateDeviceId] : null;
+    }
     const velocity = buildLiveVelocityModel({
-      sample: options.rateSample || null,
-      deviceRateSamples: options.deviceRateSamples,
-      rateSamples: options.rateSamples || [],
-      rateSamplesByDevice: options.rateSamplesByDevice,
+      ...(desktopLiveRates ? {
+        sample: scopedRate?.sample,
+        rateSamples: scopedRate?.history
+      } : {
+        sample: options.rateSample,
+        deviceRateSamples: options.deviceRateSamples,
+        rateSamples: options.rateSamples,
+        rateSamplesByDevice: options.rateSamplesByDevice,
+        selectedDeviceId: activeMachine?.deviceId
+      }),
       rateMode: options.rateMode === 'burn' ? 'burn' : 'speed',
-      selectedDeviceId: activeMachine ? activeMachine.deviceId : 'all',
       now: nowMs
     });
 
@@ -2974,31 +3156,7 @@
       : Math.max(0, n(stats?.sessionDetailsOmitted?.[periodKey]));
     const sessionsIncomplete = (omittedSessionCount > 0 && options.syncedPagesLoaded !== true) || derivedIncomplete;
 
-    const dailyLedger = (scopedHistory.daily || [])
-      .slice()
-      .sort(/** @param {any} a @param {any} b */ (a, b) => String(b?.date || '').localeCompare(String(a?.date || '')))
-      .map(/** @param {any} row @param {number} index @param {any[]} list */ (row, index, list) => {
-        const curDate = String(row?.date || '').slice(0, 10);
-        const prev = list[index + 1];
-        const prevDate = String(prev?.date || '').slice(0, 10);
-        const expectedPrevDate = fixedPeriodRanges?.dayKeyAddDays ? fixedPeriodRanges.dayKeyAddDays(curDate, -1) : '';
-        const isConsecutiveDay = Boolean(expectedPrevDate && prevDate === expectedPrevDate);
-        const prevTokens = n(prev?.tokens);
-        const curTokens = n(row?.tokens);
-        const deltaPercent = isConsecutiveDay && prev && prevTokens > 0 ? ((curTokens - prevTokens) / prevTokens) * 100 : null;
-        const topClientEntry = Object.entries(foldClientNumbers(
-          Object.fromEntries(Object.entries(row?.perClient || {}).map(([k, v]) => [k, /** @type {any} */ (v)?.tokens]))
-        )).sort((a, b) => b[1] - a[1])[0];
-        return {
-          date: curDate,
-          tokens: curTokens,
-          cost: n(row?.cost),
-          unpricedTokens: n(row?.unpricedTokens),
-          topClient: topClientEntry ? { id: topClientEntry[0], label: clientDisplayLabel(topClientEntry[0]), color: clientColor(topClientEntry[0]) } : null,
-          deltaPercent,
-          raw: row
-        };
-      });
+    const dailyLedger = buildDailyLedger(scopedHistory.daily);
 
     const baseOverview = {
       fleet: { ...fleet, aggregateAccounting },
@@ -3063,6 +3221,10 @@
     buildTopologyGraph,
     isometricHeatmapSvg,
     buildActivityInsights,
+    buildDailyLedger,
+    clientDisplayLabel,
+    filterTrendDaily,
+    trendSeriesMap,
     buildScopedOverview
   };
 });

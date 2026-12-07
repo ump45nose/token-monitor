@@ -48,7 +48,7 @@
     { id: 'qwen', color: '#615ced', widgetColor: '#7771F4' },
     { id: 'grok', color: '#000000', mask: 'xai', widgetInk: true },
     { id: 'copilot', color: '#000000', widgetInk: true },
-    { id: 'pi', color: '#000', widgetInk: true },
+    { id: 'pi', color: '#000000', widgetInk: true },
     { id: 'omp', color: '#ED4ABF' },
     { id: 'senpi', color: '#00D4FF' },
     { id: 'goose', color: '#FFFFFF' },
@@ -82,6 +82,7 @@
     // the colour of the client it names (moonshot/kimi, zai/zaiteam, xai/grok).
     { id: 'openrouter', label: 'OpenRouter', color: '#6566F1' },
     { id: 'deepseek', label: 'DeepSeek', color: '#4d6bfe' },
+    { id: 'ernie', label: 'ERNIE', color: '#167ADF' },
     { id: 'xai', label: 'xAI', color: '#000000', mask: 'grok', widgetInk: true },
     { id: 'meta', label: 'Meta', color: '#1d65c1', widgetColor: '#4385DB' },
     { id: 'moonshot', label: 'Moonshot', color: '#16191e', widgetInk: true },
