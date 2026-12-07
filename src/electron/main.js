@@ -497,6 +497,7 @@ const {
   normalizeWindowsDockBackdropMode
 } = require('./windowsBackdropMode');
 const { refreshWindowsBackdrop, syncWindowsBackdrop, windowsAccentActive, windowsBackdropFallback } = require('./windowsBackdrop');
+const { attachWindowsAccentDrag } = require('./windowsAccentDrag');
 const {
   isLiquidGlassBackdrop,
   liquidGlassStyle,
@@ -675,6 +676,7 @@ function defaultSettings() {
     dashboardWindowBehavior: 'normal',
     dashboardWindowBounds: null,
     dashboardFlowMode: 'sync',
+    dashboardRibbonMode: 'tools',
     dashboardFollowPeriodTabs: false,
     dashboardVisiblePeriods: [],
     dashboardShowVelocity: true,
@@ -878,6 +880,10 @@ function normalizeDashboardStageView(value) {
 
 function normalizeDashboardFlowMode(value) {
   return value === 'stagger' ? 'stagger' : 'sync';
+}
+
+function normalizeDashboardRibbonMode(value) {
+  return value === 'tokens' ? 'tokens' : 'tools';
 }
 
 function normalizeDashboardPeriods(value) {
@@ -2292,6 +2298,7 @@ function readSettings() {
     merged.dashboardBackdrop = normalizeDashboardBackdrop(saved.dashboardBackdrop ?? (saved.dashboardFlat === true ? 'solid' : 'inherit'));
     merged.dashboardWindowBehavior = normalizeWindowBehavior(merged.dashboardWindowBehavior, 'normal');
     merged.dashboardFlowMode = normalizeDashboardFlowMode(merged.dashboardFlowMode);
+    merged.dashboardRibbonMode = normalizeDashboardRibbonMode(merged.dashboardRibbonMode);
     merged.dashboardVisiblePeriods = normalizeDashboardPeriods(merged.dashboardVisiblePeriods);
     merged.dashboardFollowPeriodTabs = parseBoolean(merged.dashboardFollowPeriodTabs, false);
     merged.dashboardShowVelocity = parseBoolean(merged.dashboardShowVelocity, true);
@@ -5934,18 +5941,19 @@ function edgeDockAppearance(rendererSettings = settingsForRenderer()) {
   };
 }
 
-// Both desktop cards read one sample and history, including while the widget
-// is hidden and does not receive usage snapshots.
+// A display scope owns one sample and history, even when several windows read it.
 const DESKTOP_LIVE_RATE_ACTIVE_MS = 8000;
 const DESKTOP_LIVE_RATE_CLEAR_MS = 3 * 60 * 1000;
-let desktopLiveRateTracker = null;
-const desktopLiveRateHistory = tokenRateApi.createLiveTokenRateHistory();
-let desktopLiveRateContext = '';
+const desktopLiveRateScopes = new Map();
+const emptyDesktopLiveRate = { sample: null, history: [] };
 let desktopLiveRateAliases = '';
 let desktopLiveRateTimer = null;
-let desktopLiveRate = { sample: null, history: [] };
+let desktopLiveRate = emptyDesktopLiveRate;
 let desktopLiveRateKey = '';
 let widgetLiveRateEnabled = false;
+let dashboardLiveRates = { all: emptyDesktopLiveRate, devices: {} };
+let dashboardLiveRatesKey = '';
+let dashboardLiveRatesSent = null;
 let desktopLiveRateAccounting = null;
 
 function configuredDockItemLists() {
@@ -5965,61 +5973,114 @@ function edgeDockShowsLiveRate() {
   ));
 }
 
-function desktopLiveRateSample(stats, source, accounting) {
+function desktopLiveRateSample(scope, entries, context, { accounting, aliasesChanged, historyEnabled }) {
+  let state = desktopLiveRateScopes.get(scope);
+  if (!state) {
+    state = {
+      // Both the history and the expiry timer use epoch time.
+      tracker: tokenRateApi.createLiveTokenRateGroupTracker({
+        now: Date.now,
+        activeMs: DESKTOP_LIVE_RATE_ACTIVE_MS,
+        clearMs: DESKTOP_LIVE_RATE_CLEAR_MS
+      }),
+      history: tokenRateApi.createLiveTokenRateHistory(),
+      context: null
+    };
+    desktopLiveRateScopes.set(scope, state);
+  }
+  if (state.context !== context) {
+    state.context = context;
+    state.tracker.reset(entries);
+    state.history.reset();
+  } else if (accounting) {
+    const result = state.tracker.observe(entries);
+    if (result.changed && !result.sample) state.history.reset();
+    if (historyEnabled) state.history.observe(result.sample);
+  } else if (aliasesChanged) {
+    // Keep the displayed reading while updating the next model-delta baseline.
+    state.tracker.observe(entries);
+  }
+  if (!historyEnabled) state.history.reset();
+  return { sample: state.tracker.getSample(), history: state.history.getSamples() };
+}
+
+function projectDesktopLiveRates(stats, source, accounting, dashboardEnabled) {
+  const showWidget = settings?.showLiveTokenRate === true;
+  const dockEnabled = showWidget || edgeDockShowsLiveRate();
+  const requested = new Map();
+  const devices = new Set();
+  let allScope;
+  let localScope;
+  let desktopScope;
+  if (stats && (dockEnabled || dashboardEnabled)) {
+    const hubMode = settings?.hubMode;
+    const deviceId = settings?.deviceId;
+    const syncMode = tokenRateApi.isSharedSyncMode(hubMode);
+    const visibleStats = electronPresentationStats(stats);
+    const local = tokenRateApi.selectLiveTokenRatePeriods(visibleStats, deviceId, hubMode, 'device');
+    localScope = local.source;
+    const all = syncMode && (dashboardEnabled || settings?.liveTokenRateScope !== 'device')
+      ? tokenRateApi.selectLiveTokenRatePeriods(visibleStats, deviceId, hubMode, 'all')
+      : local;
+    if (dashboardEnabled) {
+      allScope = all.source;
+      requested.set(allScope, { entries: all.entries, historyEnabled: true });
+      for (const entry of all.entries) {
+        devices.add(entry.id);
+        requested.set(entry.id, { entries: [entry], historyEnabled: true });
+      }
+      // Use the same single-device selection as the dock, including when the
+      // all-devices selection has filtered a stale local device.
+      devices.add(local.source);
+      requested.set(local.source, { entries: local.entries, historyEnabled: true });
+    }
+    if (dockEnabled) {
+      const selection = settings?.liveTokenRateScope === 'device' ? local : all;
+      desktopScope = selection.source;
+      if (!requested.has(desktopScope)) {
+        const historyEnabled = showWidget || (settings?.edgeDockEnabled !== false
+          && settings?.edgeDockItems?.some(item => item.type === 'stat' && item.metric === 'liveRate'));
+        requested.set(desktopScope, { entries: selection.entries, historyEnabled });
+      }
+    }
+  }
+
+  for (const key of desktopLiveRateScopes.keys()) {
+    if (!requested.has(key)) desktopLiveRateScopes.delete(key);
+  }
+  const localDevice = stats?.devices?.find(device => device.deviceId === settings?.deviceId);
+  const collectedClients = Array.isArray(localDevice?.trackedClients) ? [...localDevice.trackedClients].sort().join(',') : '';
+  // The local scope can switch from aggregate counters to the device's own counters.
+  const usesAggregateFallback = !tokenRateApi.isSharedSyncMode(settings?.hubMode) && !localDevice?.periods?.today;
+  const localContext = JSON.stringify([source, collectedClients, usesAggregateFallback]);
+  const aliases = JSON.stringify([settings?.modelAliases, settings?.modelAliasGrouping]);
+  const aliasesChanged = aliases !== desktopLiveRateAliases;
+  desktopLiveRateAliases = aliases;
+  const readings = new Map();
+  for (const [key, { entries, historyEnabled }] of requested) {
+    const remoteDevice = devices.has(key) && key !== localScope;
+    const context = remoteDevice ? source : localContext;
+    readings.set(key, desktopLiveRateSample(key, entries, context, { accounting, aliasesChanged, historyEnabled }));
+  }
+
   if (desktopLiveRateTimer) clearTimeout(desktopLiveRateTimer);
   desktopLiveRateTimer = null;
-  if (!stats || !(settings?.showLiveTokenRate === true || edgeDockShowsLiveRate())) {
-    desktopLiveRateTracker = null;
-    desktopLiveRateHistory.reset();
-    desktopLiveRateContext = '';
-    return null;
-  }
-  const hubMode = settings?.hubMode;
-  const syncMode = tokenRateApi.isSharedSyncMode(hubMode);
-  const scope = syncMode && settings?.liveTokenRateScope !== 'device' ? 'all' : 'device';
-  const visibleStats = electronPresentationStats(stats);
-  const { entries, source: periodSource } = tokenRateApi.selectLiveTokenRatePeriods(visibleStats, settings?.deviceId, hubMode, scope);
-  const localDevice = stats.devices?.find(device => device.deviceId === settings?.deviceId);
-  const collectedClients = Array.isArray(localDevice?.trackedClients) ? [...localDevice.trackedClients].sort().join(',') : '';
-  const context = JSON.stringify([source, scope, periodSource, collectedClients]);
-  const aliases = JSON.stringify([settings?.modelAliases, settings?.modelAliasGrouping]);
-  if (!desktopLiveRateTracker) {
-    desktopLiveRateTracker = tokenRateApi.createLiveTokenRateGroupTracker({
-      // Expiry timers subtract Date.now(), so samples must use epoch time too.
-      // The default monotonic clock would produce a negative delay and repeatedly
-      // repaint at the timer floor while a sample is retained.
-      now: Date.now,
-      activeMs: DESKTOP_LIVE_RATE_ACTIVE_MS,
-      clearMs: DESKTOP_LIVE_RATE_CLEAR_MS
-    });
-  }
-  if (context !== desktopLiveRateContext) {
-    desktopLiveRateContext = context;
-    desktopLiveRateTracker.reset(entries);
-    desktopLiveRateHistory.reset();
-  } else if (accounting) {
-    const result = desktopLiveRateTracker.observe(entries);
-    if (result.changed && !result.sample) desktopLiveRateHistory.reset();
-    desktopLiveRateHistory.observe(result.sample);
-  } else if (aliases !== desktopLiveRateAliases) {
-    // Identical totals keep the captured reading while updating the model
-    // counters that the next accounting delta will be compared with.
-    desktopLiveRateTracker.observe(entries);
-  }
-  desktopLiveRateAliases = aliases;
-  // Notch and sessions readouts need the headline. The speed cards need a chart.
-  const historyEnabled = settings?.showLiveTokenRate === true
-    || (settings?.edgeDockEnabled !== false && settings?.edgeDockItems?.some(item => item.type === 'stat' && item.metric === 'liveRate'));
-  if (!historyEnabled) desktopLiveRateHistory.reset();
-  // A sample goes idle and then clears without any new push; re-project then.
-  const expiresAt = Math.min(...[desktopLiveRateTracker.nextExpiryAt(), desktopLiveRateHistory.nextExpiryAt()].filter(Boolean));
+  // Repaint when a headline goes idle or clears, or a chart point expires.
+  const expiresAt = Math.min(...[...desktopLiveRateScopes.values()].flatMap(({ tracker, history }) =>
+    [tracker.nextExpiryAt(), history.nextExpiryAt()].filter(Boolean)));
   if (Number.isFinite(expiresAt)) {
     desktopLiveRateTimer = setTimeout(() => {
       desktopLiveRateTimer = null;
       repaintDockSurfaces();
     }, Math.max(0, expiresAt - Date.now()) + 20);
   }
-  return desktopLiveRateTracker.getSample();
+  return {
+    desktop: readings.get(desktopScope) || emptyDesktopLiveRate,
+    dashboard: {
+      all: readings.get(allScope) || emptyDesktopLiveRate,
+      devices: Object.fromEntries([...devices].map(key => [key.slice('device:'.length), readings.get(key)]))
+    }
+  };
 }
 
 function sendDesktopLiveRateToWidget() {
@@ -6027,23 +6088,41 @@ function sendDesktopLiveRateToWidget() {
   sendMainWindowEvent('liveRate:push', reading, () => settings?.showLiveTokenRate === true && desktopLiveRate === reading);
 }
 
-function updateDesktopLiveRate(stats, { accounting = false } = {}) {
+function sendDesktopLiveRatesToDashboard() {
+  if (!dashboardStatsPushWanted() || dashboardLiveRatesSent === dashboardLiveRates) return;
+  try {
+    dashboardWindow.webContents.send('dashboard:liveRates', dashboardLiveRates);
+    dashboardLiveRatesSent = dashboardLiveRates;
+  } catch (_) {}
+}
+
+function updateDesktopLiveRate(
+  stats = edgeDockHasCurrentManualStats() || latestStatsMatchCurrentSource() ? edgeDockStats() : null,
+  { accounting = false } = {}
+) {
   // A repaint can carry counters from before a manual refresh or under an old
   // client selection. Seed from the accepted snapshot for this source only.
   const source = JSON.stringify([hubModeGeneration, mode, settings?.hubMode, settings?.hubUrl, settings?.deviceId, settings?.clients]);
   if (accounting) desktopLiveRateAccounting = stats ? { source, stats } : null;
   else if (!stats || desktopLiveRateAccounting?.source !== source) desktopLiveRateAccounting = null;
-  const sample = desktopLiveRateSample(desktopLiveRateAccounting?.stats, source, accounting);
-  const reading = { sample, history: desktopLiveRateHistory.getSamples() };
-  const key = JSON.stringify(reading);
+  const dashboardEnabled = settings?.dashboardShowVelocity !== false && dashboardWindow && !dashboardWindow.isDestroyed();
+  const { desktop, dashboard } = projectDesktopLiveRates(desktopLiveRateAccounting?.stats, source, accounting, dashboardEnabled);
+  const key = JSON.stringify(desktop);
   const changed = key !== desktopLiveRateKey;
   if (changed) {
-    desktopLiveRate = reading;
+    desktopLiveRate = desktop;
     desktopLiveRateKey = key;
   }
   const show = settings?.showLiveTokenRate === true;
   if (show && (changed || !widgetLiveRateEnabled)) sendDesktopLiveRateToWidget();
   widgetLiveRateEnabled = show;
+
+  const dashboardKey = JSON.stringify(dashboard);
+  if (dashboardKey !== dashboardLiveRatesKey) {
+    dashboardLiveRates = dashboard;
+    dashboardLiveRatesKey = dashboardKey;
+    sendDesktopLiveRatesToDashboard();
+  }
 }
 
 // Only ranges without a matching local snapshot need an asynchronous read.
@@ -7945,6 +8024,7 @@ function createWindow(boundsOverride, options = {}) {
   const popoverReveal = options.popoverReveal;
   mainWindowPopoverReveal = popoverReveal || null;
   mainWindowChrome = { collapsedFloatingBubble };
+  if (!collapsedFloatingBubble) attachWindowsAccentDrag(win, screen, () => !settings?.trayMode && windowsAccentActive(win));
   applyMacSpaceBehavior();
   applyWindowsChrome(win, { round: true });
   suppressLinuxSystemContextMenu(win);
@@ -8179,6 +8259,7 @@ function showDashboardWindow(win, bounds) {
     const [x, y] = win.getPosition();
     if (x !== bounds.x || y !== bounds.y) win.setPosition(bounds.x, bounds.y);
   }
+  sendDesktopLiveRatesToDashboard();
 }
 
 function persistDashboardWindowBounds(win) {
@@ -8239,6 +8320,7 @@ function createDashboardWindow() {
   const win = new BrowserWindow(windowOptions);
   dashboardWindow = win;
   dashboardWindowReady = false;
+  updateDesktopLiveRate();
   applyWindowsChrome(win, { round: true });
   suppressLinuxSystemContextMenu(win);
   applyDashboardWindowBehavior(win);
@@ -8274,13 +8356,28 @@ function createDashboardWindow() {
     boundsTimer = setTimeout(() => persistDashboardWindowBounds(win), 400);
   };
   for (const event of ['resize', 'resized', 'move', 'moved']) win.on(event, scheduleBoundsSave);
+  const sendLiveRatesOnReveal = () => {
+    if (dashboardStatsPushWanted()) {
+      sendDesktopLiveRatesToDashboard();
+      return;
+    }
+    // macOS can emit 'show' before the window reports itself visible.
+    const timer = setTimeout(() => {
+      if (!quitRequested && win === dashboardWindow) sendDesktopLiveRatesToDashboard();
+    }, 50);
+    timer.unref?.();
+  };
+  win.on('show', sendLiveRatesOnReveal);
+  win.on('restore', sendLiveRatesOnReveal);
   win.on('close', () => persistDashboardWindowBounds(win));
   win.on('closed', () => {
     clearTimeout(boundsTimer);
     if (dashboardWindow === win) {
       dashboardWindow = null;
       dashboardWindowReady = false;
+      dashboardLiveRatesSent = null;
       pendingDashboardWindowBounds = null;
+      updateDesktopLiveRate();
     }
   });
   win.loadFile(path.join(__dirname, 'renderer', 'dashboard', 'dashboard.html'))
@@ -8854,6 +8951,7 @@ app.whenReady().then(() => {
     if (patch.dashboardBackdrop !== undefined) normalizedPatch.dashboardBackdrop = normalizeDashboardBackdrop(patch.dashboardBackdrop);
     if (patch.dashboardStageView !== undefined) normalizedPatch.dashboardStageView = normalizeDashboardStageView(patch.dashboardStageView);
     if (patch.dashboardFlowMode !== undefined) normalizedPatch.dashboardFlowMode = normalizeDashboardFlowMode(patch.dashboardFlowMode);
+    if (patch.dashboardRibbonMode !== undefined) normalizedPatch.dashboardRibbonMode = normalizeDashboardRibbonMode(patch.dashboardRibbonMode);
     if (patch.dashboardQuotaProviderOrder !== undefined) {
       normalizedPatch.dashboardQuotaProviderOrder = require('./plugins/limits').desktopProviderPreference(
         patch.dashboardQuotaProviderOrder ?? '', parseLimitProviders
@@ -9801,6 +9899,7 @@ app.whenReady().then(() => {
     if (process.platform === 'darwin') win.setBackgroundColor('#00000000');
     const bounds = dashboardWindowReady ? null : restoredDashboardBounds();
     dashboardWindowReady = true;
+    dashboardLiveRatesSent = null;
     showDashboardWindow(win, bounds);
   });
   ipcMain.on('dashboard:openAppSettings', (event) => {

@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const { DatabaseSync } = require('node:sqlite');
-const { normalizePeriod } = require('../../src/shared/usage');
+const { mergePeriods, normalizePeriod } = require('../../src/shared/usage');
 const {
   applySessionUsageArchive, captureSessionUsageArchive, sessionUsageArchiveDate, updateSessionUsageArchive
 } = require('../../src/shared/usage/sessionUsageArchive');
@@ -141,31 +141,88 @@ test('alias observations choose the newest whole period, including zero, in eith
   }
 });
 
-test('headless projection consumes the full-scan hint without publishing it', t => {
+function headlessArchiveProjection(options) {
   const source = fs.readFileSync(path.resolve(__dirname, '../../src/agent/agent.js'), 'utf8');
   const start = source.indexOf('function summaryWithSessionUsageArchive(');
   const body = source.slice(start, source.indexOf('\n}\n', start) + 3);
+  const sessionUsageArchiveEnabled = options.sessionUsageArchiveEnabled !== false;
+  const context = {
+    clients: 'claude', projectsEnabled: false, sessionUsageArchiveEnabled, dryRun: false,
+    sessionUsageArchiveDate, updateSessionUsageArchive,
+    // This branch's agent delegates projection to the usage transform, so the
+    // evaluated body needs the same settings-aware instance the agent builds.
+    usageTransform: createUsageTransform({
+      store: options.sessionUsageArchiveStore,
+      log: () => {},
+      getSettings: () => ({
+        projectsEnabled: options.projectsEnabled === true,
+        sessionUsageArchiveEnabled,
+        claudeDesktopSplitEnabled: options.claudeDesktopSplitEnabled !== false
+      })
+    }),
+    console: { error() {} }, ...options
+  };
+  vm.runInNewContext(body, context);
+  return context.summaryWithSessionUsageArchive;
+}
+
+test('headless projection consumes the full-scan hint without publishing it', t => {
   const { serializeSyncPayload } = require('../../src/shared/syncPayload');
   for (const sessionUsageArchiveEnabled of [false, true]) {
     for (const dryRun of [false, true]) {
       const { store } = setup(t);
       const archive = captureSessionUsageArchive({}, summary(100), AT);
       store.capture(summary(100), AT);
-      const context = { sessionUsageArchiveEnabled, dryRun, projectsEnabled: false,
-        sessionUsageArchive: archive, sessionUsageArchiveStore: store, cursorUsageEvents: undefined,
-        sessionUsageArchiveDate, updateSessionUsageArchive, applySessionUsageArchive,
-        usageTransform: createUsageTransform({ store, log: () => {},
-          getSettings: () => ({ projectsEnabled: false, sessionUsageArchiveEnabled }) }),
-        readSessionUsageArchiveSnapshot: () => archive };
-      vm.runInNewContext(body, context);
+      const project = headlessArchiveProjection({
+        sessionUsageArchiveEnabled, dryRun, sessionUsageArchive: archive, sessionUsageArchiveStore: store,
+        cursorUsageEvents: undefined, readSessionUsageArchiveSnapshot: () => archive
+      });
       const current = { ...summary(20, LATER), today: period(null), sessionUsageArchiveFullScan: true };
-      const visible = context.summaryWithSessionUsageArchive(current, LATER);
+      const visible = project(current, LATER);
       assert.equal(visible.today.totalTokens, 0);
       assert.equal(visible.allTime.totalTokens, 20);
       assert.equal(Object.hasOwn(visible, 'sessionUsageArchiveFullScan'), false);
       assert.equal(Object.hasOwn(serializeSyncPayload(visible).payload, 'sessionUsageArchiveFullScan'), false);
     }
   }
+});
+
+test('headless daily detail restores the oldest day of a 31-day month with exact project totals', t => {
+  const { store } = setup(t);
+  const project = headlessArchiveProjection({ sessionUsageArchiveStore: store, projectsEnabled: true });
+  const at = new Date(2026, 6, 31, 12);
+  const empty = () => period(null);
+  const oldest = period(30);
+  const yesterday = period(10);
+  for (const day of [oldest, yesterday]) day.sessions['claude:one'].projectLabel = 'Example';
+  const month = mergePeriods(oldest, yesterday);
+  const source = {
+    ...summary(null, at),
+    periodWindows: { today: { key: '2026-07-31' } },
+    nativeRangeWindows: { yesterday: { start: '2026-07-30', end: '2026-07-30' } },
+    nativeRanges: { yesterday },
+    nativeRangeDays: { '2026-07-01': oldest, '2026-07-30': yesterday },
+    month, allTime: month
+  };
+  project(source);
+
+  const withoutTranscript = {
+    ...source, month: empty(), allTime: empty(), nativeRangeDays: undefined,
+    nativeRanges: { yesterday: empty() },
+    dailySessionPeriods: Object.fromEntries(Array.from({ length: 31 }, (_, i) => [
+      `2026-07-${String(i + 1).padStart(2, '0')}`, empty()
+    ]))
+  };
+  const visible = project(withoutTranscript);
+  assert.equal(visible.month.totalTokens, 40);
+  assert.equal(visible.nativeRanges.yesterday.totalTokens, 10);
+  assert.equal(visible.dailySessionPeriods['2026-07-01'].sessions['claude:one'].totalTokens, 30);
+  assert.deepEqual(Object.values(visible.dailySessionPeriods['2026-07-01'].projects).map(row => row.tokens), [30]);
+
+  delete withoutTranscript.dailySessionPeriods['2026-07-01'];
+  const fallback = project(withoutTranscript);
+  assert.equal(fallback.dailySessionPeriods, undefined);
+  assert.equal(fallback.nativeRanges.yesterday.totalTokens, 10);
 });
 
 test('headless capture failure preserves committed usage and publication until recovery', async t => {
@@ -177,19 +234,12 @@ test('headless capture failure preserves committed usage and publication until r
     }
   }
   const { store } = setup(t, { DatabaseSync: FailingDatabase });
-  const source = fs.readFileSync(path.resolve(__dirname, '../../src/agent/agent.js'), 'utf8');
-  const start = source.indexOf('function summaryWithSessionUsageArchive(');
-  const body = source.slice(start, source.indexOf('\n}\n', start) + 3);
-  const context = { sessionUsageArchiveEnabled: true, dryRun: false, projectsEnabled: false,
-    sessionUsageArchiveStore: store, sessionUsageArchiveDate, applySessionUsageArchive,
-    usageTransform: createUsageTransform({ store, log: () => {}, getSettings: () => ({ projectsEnabled: false }) }),
-    console: { error() {} } };
-  vm.runInNewContext(body, context);
+  const transformUsage = headlessArchiveProjection({ sessionUsageArchiveStore: store });
   const { runAgent } = require('../../src/agent/runtime');
   let delivery, limits;
   const records = [], posted = [];
   const runtime = runAgent({
-    transformUsage: context.summaryWithSessionUsageArchive,
+    transformUsage,
     onRecord: record => records.push(record), deliver: async record => posted.push(record)
   }, { deviceRuntimeDeps: {
     createUsageRuntime(options) { delivery = options; return { stop() {} }; },
