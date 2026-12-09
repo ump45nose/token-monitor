@@ -1554,8 +1554,71 @@ test('fetchAntigravityLimits prefers the live local snapshot over the remembered
     onAntigravityLocalAccountObserved: (identity) => observed.push(identity),
     fetch: oauthQuotaFetch()
   });
-  assert.deepEqual(result.map((row) => row.accountEmail), ['new-local@example.com', 'oauth@example.com']);
+  const liveRows = result.filter((row) => row.removed !== true);
+  assert.deepEqual(liveRows.map((row) => row.accountEmail), ['new-local@example.com', 'oauth@example.com']);
   assert.deepEqual(observed, [{ accountEmail: 'new-local@example.com' }]);
+});
+
+test('fetchAntigravityLimits retires the remembered address when a live reading replaces it', async () => {
+  // Missing rows are retained as transient, so the remembered identity has to be
+  // removed explicitly or it lingers in account pickers next to the live one.
+  const result = await fetchAntigravityLimits({
+    antigravityQuotaSource: 'auto'
+  }, {
+    antigravityCliQuota: async () => null,
+    antigravityProbe: async () => ({
+      accountPlan: 'Google AI Pro',
+      accountEmail: 'new-local@example.com',
+      windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.7 }]
+    }),
+    resolveAntigravityLocalAccount: () => ({ accountEmail: 'old-local@example.com' })
+  });
+  const rows = Array.isArray(result) ? result : [result];
+  const live = rows.filter((row) => row.accountEmail === 'new-local@example.com');
+  assert.equal(live.length, 1);
+  assert.equal(live[0].removed, undefined);
+  const retired = rows.filter((row) => row.removed === true);
+  assert.deepEqual(retired, [{
+    provider: 'antigravity',
+    source: 'rpc',
+    accountKey: antigravityOAuthForTests.accountKey('old-local@example.com'),
+    removed: true
+  }]);
+});
+
+test('fetchAntigravityLimits keeps the remembered address when the live reading agrees with it', async () => {
+  const result = await fetchAntigravityLimits({
+    antigravityQuotaSource: 'auto'
+  }, {
+    antigravityCliQuota: async () => null,
+    antigravityProbe: async () => ({
+      accountPlan: 'Google AI Pro',
+      accountEmail: 'local@example.com',
+      windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.7 }]
+    }),
+    resolveAntigravityLocalAccount: () => ({ accountEmail: 'local@example.com' })
+  });
+  const rows = Array.isArray(result) ? result : [result];
+  assert.equal(rows.filter((row) => row.removed === true).length, 0);
+  assert.deepEqual(rows.map((row) => row.accountEmail), ['local@example.com']);
+});
+
+test('fetchAntigravityLimits does not retire a remembered address the user manages', async () => {
+  const result = await fetchAntigravityLimits({
+    antigravityQuotaSource: 'auto',
+    antigravityManagedAccounts: [managedOAuthAccount('local@example.com')]
+  }, {
+    antigravityCliQuota: async () => null,
+    antigravityProbe: async () => ({
+      accountPlan: 'Google AI Pro',
+      accountEmail: 'new-local@example.com',
+      windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.7 }]
+    }),
+    resolveAntigravityLocalAccount: () => ({ accountEmail: 'local@example.com' }),
+    fetch: oauthQuotaFetch()
+  });
+  const rows = Array.isArray(result) ? result : [result];
+  assert.equal(rows.filter((row) => row.removed === true).length, 0);
 });
 
 test('fetchAntigravityLimits skips the remembered local account when local detection is disabled', async (t) => {

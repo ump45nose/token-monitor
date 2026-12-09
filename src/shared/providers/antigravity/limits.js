@@ -194,6 +194,21 @@ function rememberedLocalProvider(remembered, status, nowMs) {
   });
 }
 
+// The remembered address is only a placeholder for this device's sign-in. Once a
+// live reading reports a different account, omitting the remembered row is not
+// enough: the runtime retains missing rows as transient, so the old address would
+// stay in account pickers next to the live one. Retire it explicitly instead.
+function rememberedReplacementRemoval(reading, rememberedOffered) {
+  if (!reading?.accountKey || !rememberedOffered
+    || rememberedOffered.accountKey === reading.accountKey) return null;
+  return {
+    provider: 'antigravity',
+    source: 'rpc',
+    accountKey: rememberedOffered.accountKey,
+    removed: true
+  };
+}
+
 function observeLocalAccount(provider, deps = {}) {
   if (deps.signal?.aborted) return;
   const accountEmail = String(provider?.accountEmail || '').trim();
@@ -272,6 +287,8 @@ async function fetchAntigravityLimits(options = {}, deps = {}) {
       const removal = anonymousRpcRemoval(reading, options, deps);
       const removals = retireLocalSource(reading, 'cli');
       if (removal) removals.push(removal);
+      const replacedRemembered = rememberedReplacementRemoval(reading, rememberedOffered);
+      if (replacedRemembered) removals.push(replacedRemembered);
       return removals.length ? [reading, ...removals] : reading;
     } catch (error) {
       if (deps.signal?.aborted) throw error;
@@ -353,6 +370,8 @@ async function fetchAntigravityLimits(options = {}, deps = {}) {
   }
   const removal = anonymousRpcRemoval(local, options, deps);
   if (removal) providers.push(removal);
+  const replacedRemembered = rememberedReplacementRemoval(local, rememberedOffered);
+  if (replacedRemembered) providers.push(replacedRemembered);
   if (!scope) {
     if (previousRows.some(old => old.provider === 'antigravity' && old.source === 'cli' && !old.accountKey)) {
       providers.push({ provider: 'antigravity', source: 'cli', removed: true });
