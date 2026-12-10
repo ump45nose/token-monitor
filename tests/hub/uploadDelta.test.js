@@ -145,6 +145,7 @@ for (const kind of ['Node', 'Worker']) {
     const upload = createSyncPayloadUploader();
     const summary = summaryForUpload();
     summary.history.daily.at(-1).outputTokens = 123;
+    summary.history.daily.at(-1).perClient = { codex: { tokens: 123, outputTokens: 123 } };
     let reject = true;
     const fetchFn = async (url, request) => {
       if (reject) { reject = false; return new Response('{}', { status: 413 }); }
@@ -152,10 +153,12 @@ for (const kind of ['Node', 'Worker']) {
     };
     const first = await upload(fetchFn, 'https://hub.invalid/api/ingest', { summary, headers: hub.headers });
     assert.ok(first.retried);
-    assert.equal((await hub.device()).history.daily.at(-1).outputTokens, undefined);
+    assert.equal((await hub.device()).history.daily.at(-1).outputTokens, 123);
+    assert.equal((await hub.device()).history.daily.at(-1).perClient.codex.outputTokens, undefined);
     await upload(fetchFn, 'https://hub.invalid/api/ingest', { summary, headers: hub.headers });
     assert.equal(hub.requests.at(-1).url.endsWith('/delta'), true);
     assert.equal((await hub.device()).history.daily.at(-1).outputTokens, 123);
+    assert.equal((await hub.device()).history.daily.at(-1).perClient.codex.outputTokens, 123);
   });
 }
 

@@ -64,12 +64,14 @@ function historyForSync(history, periodWindows) {
   };
 }
 
-function historyWithoutTokenComponents(history) {
+function historyWithoutBreakdownComponents(history) {
   if (!history || typeof history !== 'object' || !Array.isArray(history.daily)) return history;
   return {
     ...history,
     daily: history.daily.map((row) => {
-      const stripped = stripTokenComponents(row);
+      // Keep the compact daily headline counters. Dropping them makes a
+      // successful upload silently erase historical cache-hit measurements.
+      const stripped = { ...row };
       stripped.perClient = Object.fromEntries(Object.entries(row?.perClient || {})
         .map(([key, value]) => [key, stripTokenComponents(value)]));
       stripped.perModel = Object.fromEntries(Object.entries(row?.perModel || {})
@@ -232,7 +234,7 @@ function buildSyncPayload(summary, {
   if (!omitHistory && summary.history && typeof summary.history === 'object') {
     payload.history = historyForUpload(summary);
     if (omitHistoryTokenComponents) {
-      payload.history = historyWithoutTokenComponents(payload.history);
+      payload.history = historyWithoutBreakdownComponents(payload.history);
     }
   }
   // Native session/project views are local-only presentation state and are
