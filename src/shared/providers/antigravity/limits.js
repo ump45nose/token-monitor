@@ -198,8 +198,11 @@ function rememberedLocalProvider(remembered, status, nowMs) {
 // live reading reports a different account, omitting the remembered row is not
 // enough: the runtime retains missing rows as transient, so the old address would
 // stay in account pickers next to the live one. Retire it explicitly instead.
+// A quota response can arrive without its identity lookup (GetUserStatus failed);
+// that anonymous reading proves no account switch, so it must not retire the
+// remembered address.
 function rememberedReplacementRemoval(reading, rememberedOffered) {
-  if (!reading?.accountKey || !rememberedOffered
+  if (!reading?.accountEmail || !reading?.accountKey || !rememberedOffered
     || rememberedOffered.accountKey === reading.accountKey) return null;
   return {
     provider: 'antigravity',
