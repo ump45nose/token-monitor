@@ -1,0 +1,14 @@
+# Fork branches merged onto each upstream release by scripts/vincent-release.sh.
+# Format: <branch on ump45nose/token-monitor>   # upstream PR / note
+# Order matters. Blank lines and text after '#' are ignored.
+# Drop a line once upstream has shipped it; the script also skips branches the
+# release tag already contains.
+vincent/release-tools                   # this script and manifest
+vincent/fork-updater                    # in-app update check follows ump45nose/token-monitor releases
+fix/archive-alias-dedupe                # PR #1671
+fix/antigravity-remember-local-account  # PR #1672
+vincent/billing-cycle-range-v0.108      # PR #1300 (v0.108.0 base; feat/billing-cycle-range merged main)
+feat/claude-desktop-local               # PR #1126 (slimmed to claude-desktop usage split only)
+fix/headless-daily-session-sync         # headless collectors publish daily session ranges
+fix/history-summary-metrics             # preserve daily speed, session identities and cache counters
+vincent/magpie-usage                    # PR #1936 (fork pin until Javis603/tokscale#59 ships)
