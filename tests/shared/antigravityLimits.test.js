@@ -1681,6 +1681,26 @@ test('fetchAntigravityLimits keeps the remembered address when the live reading 
   assert.deepEqual(rows.map((row) => row.accountEmail), ['local@example.com']);
 });
 
+test('fetchAntigravityLimits keeps the remembered address when the live quota has no identity', async () => {
+  // The quota summary can succeed while GetUserStatus fails, leaving an anonymous
+  // snapshot with a fallback accountKey. That proves no account switch, so the
+  // remembered address must survive instead of being retired.
+  const result = await fetchAntigravityLimits({
+    antigravityQuotaSource: 'auto'
+  }, {
+    antigravityCliQuota: async () => null,
+    antigravityProbe: async () => ({
+      accountPlan: 'Google AI Pro',
+      accountEmail: null,
+      windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.7 }]
+    }),
+    resolveAntigravityLocalAccount: () => ({ accountEmail: 'local@example.com' })
+  });
+  const rows = Array.isArray(result) ? result : [result];
+  assert.equal(rows.filter((row) => row.removed === true).length, 0);
+  assert.ok(rows.some((row) => row.accountEmail === '' && row.status === 'ok'));
+});
+
 test('fetchAntigravityLimits does not retire a remembered address the user manages', async () => {
   const result = await fetchAntigravityLimits({
     antigravityQuotaSource: 'auto',
