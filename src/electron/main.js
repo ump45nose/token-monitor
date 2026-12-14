@@ -4262,9 +4262,20 @@ async function saveSubscriptions(list, base) {
   return settingsForRenderer();
 }
 
+let pluginLimitsSyncTrigger = null;
+let lastSyncedPluginLimitsKey = '';
+
+function pluginLimitsFingerprint(snapshot) {
+  const providers = (snapshot?.providers || [])
+    .map(row => [row.provider, row.status, row.updatedAt, row.windows]);
+  return JSON.stringify(providers);
+}
+
 // `options` is forwarded verbatim to the runtime; the quit path passes
 // `skipCloseWatchers` (see stopAll).
 function stopSyncCollector(options = {}) {
+  pluginLimitsSyncTrigger = null;
+  lastSyncedPluginLimitsKey = '';
   usageRuntimeReconciler.cancel();
   usageRuntimeReconciler.setActiveKey(null);
   if (deviceRuntimeHandle) { try { deviceRuntimeHandle.stop(options); } catch (_) {} }
@@ -4417,10 +4428,12 @@ async function startIcloudCollector() {
         seedInitialLimitProviders(summary);
         // The headless agent has no iCloud sink. The widget still publishes
         // this device's record while the agent owns the local history archive.
-        const visibleSummary = {
+        const pluginSnapshot = pluginRuntime?.limitsSnapshot();
+        lastSyncedPluginLimitsKey = pluginLimitsFingerprint(pluginSnapshot);
+        const visibleSummary = require('./plugins/limitsPresentation').mergePluginLimitsForSync({
           ...summary,
           syncUploadIntervalMs: 0
-        };
+        }, pluginSnapshot);
         lastCollectedDevice = { ...visibleSummary, receivedAt: new Date().toISOString() };
         const retiredDeviceIds = settings.icloudRetiredDeviceIds || [];
         const written = await runtime.writeDevice(visibleSummary, { retiredDeviceIds });
@@ -4449,6 +4462,10 @@ async function startIcloudCollector() {
       limitsDeps: electronLimitsDeps()
     });
     deviceRuntimeHandle = createdDeviceRuntime;
+    pluginLimitsSyncTrigger = () => {
+      if (lastCollectedDevice && icloudRequestIsCurrent()) void sink.enqueue(lastCollectedDevice);
+    };
+    syncPluginQuotaSurfaceDemand();
     usageRuntimeReconciler.setActiveKey(usageConfigFingerprint(usageOptions));
     drainPendingRuntimeActions(createdDeviceRuntime);
   } catch (error) {
@@ -4500,10 +4517,12 @@ function startSyncCollector() {
     async enqueue(summary, revision, deferUpload) {
       seedInitialLimitProviders(summary);
       if (isExternalAgentActive()) { usageTransform.forget(); return; }
-      const visibleSummary = {
+      const pluginSnapshot = pluginRuntime?.limitsSnapshot();
+      lastSyncedPluginLimitsKey = pluginLimitsFingerprint(pluginSnapshot);
+      const visibleSummary = require('./plugins/limitsPresentation').mergePluginLimitsForSync({
         ...summary,
         syncUploadIntervalMs: syncUploadIntervalMs()
-      };
+      }, pluginSnapshot);
       lastCollectedDevice = { ...visibleSummary, receivedAt: new Date().toISOString() };
       requestSyncDisplayStats({
         reason: 'local',
@@ -4531,6 +4550,10 @@ function startSyncCollector() {
     createUsageRuntime: createElectronUsageRuntime,
     limitsDeps: electronLimitsDeps()
   });
+  pluginLimitsSyncTrigger = () => {
+    if (lastCollectedDevice) void sink.enqueue(lastCollectedDevice, undefined, false);
+  };
+  syncPluginQuotaSurfaceDemand();
   usageRuntimeReconciler.setActiveKey(usageConfigFingerprint(usageOptions));
   drainPendingRuntimeActions(deviceRuntimeHandle);
 }
@@ -4544,7 +4567,9 @@ function startHostCollector() {
     enqueue(summary) {
       seedInitialLimitProviders(summary);
       if (isExternalAgentActive()) { usageTransform.forget(); return; }
-      const visibleSummary = summary;
+      const pluginSnapshot = pluginRuntime?.limitsSnapshot();
+      lastSyncedPluginLimitsKey = pluginLimitsFingerprint(pluginSnapshot);
+      const visibleSummary = require('./plugins/limitsPresentation').mergePluginLimitsForSync(summary, pluginSnapshot);
       lastCollectedDevice = { ...visibleSummary, receivedAt: new Date().toISOString() };
       if (!embeddedHub) return;
       const handle = embeddedHub;
@@ -4589,6 +4614,10 @@ function startHostCollector() {
     createUsageRuntime: createElectronUsageRuntime,
     limitsDeps: electronLimitsDeps()
   });
+  pluginLimitsSyncTrigger = () => {
+    if (lastCollectedDevice) sink.enqueue(lastCollectedDevice);
+  };
+  syncPluginQuotaSurfaceDemand();
   usageRuntimeReconciler.setActiveKey(usageConfigFingerprint(usageOptions));
   drainPendingRuntimeActions(deviceRuntimeHandle);
 }
@@ -5131,7 +5160,8 @@ function syncPluginQuotaSurfaceDemand() {
   const summaryMode = notchSummaryMode(settings);
   const notchNeeds = notch?.panel || (notch?.summary && (summaryMode === 'auto'
     || (['tray', 'custom'].includes(summaryMode) && trayLayoutApi.usesLimits(notchSummaryLayout(settings)))));
-  pluginRuntime.demandLimits(Boolean(settings?.limitsEnabled !== false && (trayNeeds || dockNeeds || notchNeeds)), 'desktop.native');
+  const syncNeeds = Boolean(pluginLimitsSyncTrigger);
+  pluginRuntime.demandLimits(Boolean(settings?.limitsEnabled !== false && (trayNeeds || dockNeeds || notchNeeds || syncNeeds)), 'desktop.native');
 }
 
 let pluginQuotaRepaintPending = false;
@@ -5141,6 +5171,11 @@ function pluginQuotaChanged() {
   setImmediate(() => {
     pluginQuotaRepaintPending = false;
     syncPluginQuotaSurfaceDemand();
+    const nextPluginKey = pluginLimitsFingerprint(pluginRuntime?.limitsSnapshot());
+    if (pluginLimitsSyncTrigger && nextPluginKey !== lastSyncedPluginLimitsKey) {
+      lastSyncedPluginLimitsKey = nextPluginKey;
+      pluginLimitsSyncTrigger();
+    }
     repaintDockSurfaces();
     updateTrayDisplay();
   });
