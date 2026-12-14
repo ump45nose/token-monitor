@@ -7,12 +7,12 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const { DatabaseSync } = require('node:sqlite');
-const { applyProjectRollups, mergePeriods, normalizePeriod } = require('../../src/shared/usage');
+const { mergePeriods, normalizePeriod } = require('../../src/shared/usage');
 const {
-  applySessionDayArchive, applySessionUsageArchive, captureSessionUsageArchive, sessionUsageArchiveDate, updateSessionUsageArchive
+  applySessionUsageArchive, captureSessionUsageArchive, sessionUsageArchiveDate, updateSessionUsageArchive
 } = require('../../src/shared/usage/sessionUsageArchive');
 const { createSessionUsageArchiveStore, readSessionUsageArchiveSnapshot } = require('../../src/shared/usage/sessionUsageArchiveStore');
-const { createUsageTransform, projectDailySessionPeriods } = require('../../src/shared/usage/usageTransform');
+const { createUsageTransform } = require('../../src/shared/usage/usageTransform');
 
 const AT = new Date('2026-07-09T12:00:00Z');
 const LATER = new Date(AT.getTime() + 1000);
@@ -145,10 +145,22 @@ function headlessArchiveProjection(options) {
   const source = fs.readFileSync(path.resolve(__dirname, '../../src/agent/agent.js'), 'utf8');
   const start = source.indexOf('function summaryWithSessionUsageArchive(');
   const body = source.slice(start, source.indexOf('\n}\n', start) + 3);
+  const sessionUsageArchiveEnabled = options.sessionUsageArchiveEnabled !== false;
   const context = {
-    clients: 'claude', projectsEnabled: false, sessionUsageArchiveEnabled: true, dryRun: false,
-    sessionUsageArchiveDate, updateSessionUsageArchive, applySessionUsageArchive, applySessionDayArchive,
-    projectDailySessionPeriods, applyProjectRollups, console: { error() {} }, ...options
+    clients: 'claude', projectsEnabled: false, sessionUsageArchiveEnabled, dryRun: false,
+    sessionUsageArchiveDate, updateSessionUsageArchive,
+    // This branch's agent delegates projection to the usage transform, so the
+    // evaluated body needs the same settings-aware instance the agent builds.
+    usageTransform: createUsageTransform({
+      store: options.sessionUsageArchiveStore,
+      log: () => {},
+      getSettings: () => ({
+        projectsEnabled: options.projectsEnabled === true,
+        sessionUsageArchiveEnabled,
+        claudeDesktopSplitEnabled: options.claudeDesktopSplitEnabled !== false
+      })
+    }),
+    console: { error() {} }, ...options
   };
   vm.runInNewContext(body, context);
   return context.summaryWithSessionUsageArchive;
