@@ -47,6 +47,7 @@ const {
   isSupportedWorkbuddyLocalAppPlatform
 } = require('./providers/workbuddy/localAuth');
 const { createElectronLimitsFetch } = require('./limits/fetch');
+const { createLimitsCliEnvironment } = require('./limits/cliEnvironment');
 const { createLimitsHistoryStore } = require('./limits/historyStore');
 const { historyRowKey } = require('./limits/historyIdentity');
 const { createLimitsHistoryController } = require('./limits/historyController');
@@ -82,17 +83,13 @@ const {
 // a closed parent pipe turns the next log call into an unhandled 'error'
 // event and Electron pops a "JavaScript error in the main process" dialog.
 installSafeStdout();
-const electronClaudeWebFetch = createProxyReadyFetch(createClaudeWebFetch(net), () => sessionProxy.ensureReady());
+const resolveLimitsCliEnv = createLimitsCliEnvironment({ getSettings: () => settings || {} });
+const electronClaudeWebFetch = createClaudeWebFetch(net, claudeWebEnvironmentFetch, () => sessionProxy.ensureReady());
 const electronWorkbuddyLocalAuth = createWorkbuddyLocalAuth({
   fetch: electronLimitsFetch()
 });
-// One transport for every widget provider call that resolves through
-// `deps.fetch` — see limits/fetch.js for why the branch and the request options
-// are what they are. Probes that build their own transport inherit neither
-// branch: cursorProbe and antigravityProbe on node:https, Claude Web on the
-// claudeWebFetch above, the CLI fallbacks on a spawned binary, and MiMo's
-// exchange on the mimoExchangeFetch below, which keeps undici for the per-hop
-// request it needs but still asks Chromium which proxy to use.
+// Provider HTTP requests, native transports and quota subprocesses resolve
+// their routes from the desktop settings. Local Antigravity RPC is loopback.
 function electronLimitsFetch() {
   return createElectronLimitsFetch({
     net: { fetch: createProxyReadyFetch(net.fetch.bind(net), () => sessionProxy.ensureReady()) },
@@ -104,6 +101,10 @@ function electronLimitsFetch() {
 // its fetch, and `settings` is still null while this module loads.
 function networkProxyRoute() {
   return outboundRouteForSettings(settings || {}, process.env);
+}
+
+function claudeWebEnvironmentFetch() {
+  return networkProxySource(settings || {}, process.env) === 'environment' ? electronLimitsFetch() : null;
 }
 
 // The Chromium half of the app proxy setting, so net.fetch/net.request callers
@@ -179,16 +180,16 @@ const {
   projectModelAliasSessions,
   projectModelAliasHistory
 } = require('./modelAliasPresentation');
-const { createHub } = require('../hub/server');
-const { fetchProjectPages, projectPageUpload, projectUploadPages } = require('../shared/projectPageClient');
-const { fetchFixedRange, fixedRangeUploadPages } = require('../shared/fixedRangeClient');
+const { createHub } = require('./embeddedHub');
+const { fetchProjectPages } = require('../shared/projectPageClient');
+const { fetchFixedRange } = require('../shared/fixedRangeClient');
 const { SYNC_WEEK_STARTS_ON } = require('../shared/fixedRangeSync');
 const { createFixedRangeReadCache, resolveSyncedFixedPeriod, resolveSyncedSessionPeriod, historyFallbackForDevices } = require('./syncedFixedPeriod');
 const { probeHubBuild } = require('./hubBuildStatus');
 const { normalizeLimitsRefreshMode, normalizeLimitsRefreshMs, parseBoolean, parseLimitProviders } = require('../shared/limits/collector');
 const { createCursorUsageEventIndex } = require('../shared/providers/cursor/usageEvents');
 const { limitAccountRefreshScope, limitProviderUrlAllowed } = require('../shared/limits/accounts');
-const { normalizeLimitProviderHiddenItems } = require('../shared/limits/usageItems');
+const { normalizeHistoryWindowKey, normalizeLimitProviderHiddenItems, normalizeLimitsHistoryWindows, limitsHistoryWindow, setLimitsHistoryWindow } = require('../shared/limits/usageItems');
 const { accountFieldProjection, accountStatusProjection, currentAccountField, finalAccountSettings, initialAccountSettings, limitAccountFormsForRenderer, limitConnectionSourcesForRenderer, normalizeAccountPatch, rendererOmittedAccountKeys } = require('./limits/accountSettings');
 const { createOwnerSlotPersistence } = require('./limits/ownerSlotPersistence');
 function ordinarySlotPersistence(provider) {
@@ -278,7 +279,7 @@ const { stepfunToken } = require('../shared/providers/stepfun/limits');
 const subscriptionDisplay = require('../shared/subscriptionDisplay');
 const { CURRENCY_CODES, normalizeCurrency, resolveEffectiveRates, configureRates } = require('../shared/currency');
 const { normalizeCompactTokenUnits } = require('../shared/compactTokens');
-const { fetchRates, isCacheStale } = require('../shared/exchangeRates');
+const { fetchRates, isCacheStale, cachedRateInfo } = require('../shared/exchangeRates');
 const {
   captureArchivedClientUsage,
   normalizeArchivedClientUsage,
@@ -300,7 +301,7 @@ const {
   HUB_STREAM_VERSION,
   createStatsStreamReceiver
 } = require('../shared/hubProtocol');
-const { createSyncPayloadUploader, syncPayload } = require('../shared/syncPayload');
+const { createSyncPayloadUploader } = require('../shared/syncPayload');
 const postSyncPayload = createSyncPayloadUploader();
 const { mergedLocalAllTimeSessions } = require('../shared/localSessions');
 const { createLocalArchivedSessionCounter } = require('./localArchivedSessionCount');
@@ -327,6 +328,7 @@ const {
 } = require('./macWidget/historyStore');
 const { createMacWidgetLaunchServicesRecovery } = require('./macWidget/launchServicesRecovery');
 const { projectLimitStatsForDisplay } = require('./limits/statsPresentation');
+const { accountKey: antigravityAccountKey } = require('../shared/providers/antigravity/oauth');
 const { normalizeAntigravityQuotaSource } = require('../shared/providers/antigravity/quotaSource');
 const { DEFAULT_WIDGET_KIND, requestMacWidgetReload, resetMacWidgetReloadThrottle } = require('./macWidget/reloader');
 const { WIDGET_DEMAND_MARKER, WIDGET_DEMAND_PROVISIONAL_MARKER, createMacWidgetDemandState } = require('./macWidget/demand');
@@ -377,6 +379,7 @@ const {
   createRendererSnapshots,
   createStatsPresentationCache,
   createStatsPublicationBatcher,
+  projectDesktopPlanLabels,
   rendererStats
 } = require('./statsPublisher');
 const { rendererNeedsStatsWhileHidden } = require('./statsPushPolicy');
@@ -386,7 +389,7 @@ const { createSseBlockReader, parseSseBlock } = require('./sseEventReader');
 const { createSyncUploadScheduler, normalizeSyncUploadIntervalMs } = require('./syncUploadScheduler');
 const { createLatestWinsReconciler } = require('./latestWinsReconciler');
 const { createIcloudSyncStore } = require('./icloudSync');
-const { createIcloudSyncRuntime } = require('./icloudSyncRuntime');
+const { createIcloudSyncRuntime, ICLOUD_DEVICE_PUBLISH_INTERVAL_MS } = require('./icloudSyncRuntime');
 
 const {
   classifySettingsChange,
@@ -449,6 +452,7 @@ const { installWindowsNonActivatingInput } = require('./windowsNonActivatingInpu
 const { canUseEdgeDock, createEdgeDockController, edgeDockSupported } = require('./edgeDock/controller');
 const { createWindowsDockBackdrop } = require('./edgeDock/windowsBackdrop');
 const { createNotchController, normalizeNotchStyle, normalizeNotchShape, normalizeNotchHoverAction, normalizeNotchHoverDelay } = require('./notch/controller');
+const { createMacNotchWave } = require('./notch/macNativeWave');
 const { buildNotchData, notchSummaryMode, summaryLayout: notchSummaryLayout } = require('./notch/data');
 const { NOTCH_PANEL_STAT_ITEMS, notchLimitItems, notchPanelItems, notchWeek } = require('./notch/panel');
 const { createNotchHistory } = require('./notch/history');
@@ -457,10 +461,12 @@ const { createFullScreenProbe } = require('./edgeDock/fullScreenProbe');
 const {
   normalizeEdgeDockCustomScale,
   normalizeEdgeDockDisplayId,
+  normalizeEdgeDockDisplayPlacements,
   normalizeEdgeDockFloatingX,
   normalizeEdgeDockMode,
   normalizeEdgeDockOffset,
   normalizeEdgeDockSide,
+  edgeDockSideForMode,
   normalizeEdgeDockSize,
   normalizeEdgeDockTriggerRange,
   normalizeEdgeDockBubbleSize
@@ -493,7 +499,7 @@ const {
   normalizeWindowsBackdropMode,
   normalizeWindowsDockBackdropMode
 } = require('./windowsBackdropMode');
-const { refreshWindowsBackdrop, syncWindowsBackdrop, windowsAccentActive, windowsBackdropFallback } = require('./windowsBackdrop');
+const { refreshWindowsBackdrop, syncWindowsBackdrop, windowsAppliedBackdrop, windowsBackdropFallback } = require('./windowsBackdrop');
 const {
   isLiquidGlassBackdrop,
   liquidGlassStyle,
@@ -551,8 +557,8 @@ const SMART_COLLECTION_INTERVAL_MS = 10 * 60 * 1000;
 const DEFAULT_COLLECTION_INTERVAL_MS = 5 * 60 * 1000;
 const HUB_DEFAULT_PORT = 17321;
 const KNOWN_CLIENT_LIST = KNOWN_CLIENTS.split(',').map((id) => ({ id }));
-const DEFAULT_VIEW_LIST = ['home', 'limits', 'tool', 'model', 'project', 'session', 'device', 'trends', 'status'].map((id) => ({ id }));
-const DEFAULT_HOME_MODULE_LIST = ['limits', 'tool', 'model', 'session', 'device', 'trends'].map((id) => ({ id }));
+const DEFAULT_VIEW_LIST = ['home', 'limits', 'tool', 'model', 'project', 'session', 'device', 'trends', 'subscriptions', 'status'].map((id) => ({ id }));
+const DEFAULT_HOME_MODULE_LIST = ['limits', 'tool', 'model', 'session', 'device', 'trends', 'subscriptions'].map((id) => ({ id }));
 const TRAY_OPEN_VIEW_IDS = new Set(['home', 'project', 'session', 'limits', 'trends', 'status']);
 
 let mainWindow = null;
@@ -672,6 +678,8 @@ function defaultSettings() {
     dashboardWindowBehavior: 'normal',
     dashboardWindowBounds: null,
     dashboardFlowMode: 'sync',
+    dashboardShowFlowTooltips: true,
+    dashboardRibbonMode: 'tools',
     dashboardFollowPeriodTabs: false,
     dashboardVisiblePeriods: [],
     dashboardShowVelocity: true,
@@ -724,6 +732,7 @@ function defaultSettings() {
     notchSize: 'medium',
     notchCustomScale: 1,
     edgeDockEnabled: false,
+    edgeDockAllDisplays: false,
     edgeDockRefreshEnabled: false,
     edgeDockRunningIndicatorEnabled: true,
     edgeDockMode: 'autoHide',
@@ -738,6 +747,8 @@ function defaultSettings() {
     edgeDockBubbleCustomScale: 1,
     edgeDockCustomScale: 1,
     edgeDockSide: 'right',
+    edgeDockAllDisplaysSide: null,
+    edgeDockDisplayPlacements: {},
     edgeDockFloatingX: null,
     edgeDockOffset: null,
     edgeDockDisplayId: null,
@@ -814,6 +825,9 @@ function defaultSettings() {
     showLimitSource: parseBoolean(process.env.TOKEN_MONITOR_SHOW_LIMIT_SOURCE, false),
     maskLimitAccountEmails: false,
     limitsHistoryOpenMode: 'hover',
+    // Per provider, the quota-history window the user last read. Empty means
+    // the card keeps its own default order (Weekly, then the first window).
+    limitsHistoryWindows: {},
     claudePrepaidBalanceEnabled: parseBoolean(process.env.TOKEN_MONITOR_CLAUDE_PREPAID_BALANCE, true),
     claudeCliFallbackEnabled: true,
     antigravityQuotaSource: 'cli',
@@ -872,6 +886,10 @@ function normalizeDashboardFlowMode(value) {
   return value === 'stagger' ? 'stagger' : 'sync';
 }
 
+function normalizeDashboardRibbonMode(value) {
+  return value === 'tokens' ? 'tokens' : 'tools';
+}
+
 function normalizeDashboardPeriods(value) {
   return Array.isArray(value)
     ? fixedPeriodRangesApi.PERIOD_TAB_OPTIONS.filter(period => value.includes(period))
@@ -888,7 +906,7 @@ function resettableSettingsDefaults() {
     'historyIntervalMs', 'sessionContextMetric', 'limitsHistoryOpenMode', 'modelRankingMetric', 'serviceStatusRefreshMs',
     'windowBehavior', 'keepAboveTaskbar', 'floatingBubbleTrigger', 'floatingBubbleContent',
     'hideAppIcon', 'trayContent', 'showTrayProviderBadge',
-    'edgeDockMode', 'edgeDockTriggerRange', 'edgeDockSide', 'edgeDockSize', 'edgeDockCustomScale',
+    'edgeDockMode', 'edgeDockTriggerRange', 'edgeDockAllDisplays', 'edgeDockSide', 'edgeDockSize', 'edgeDockCustomScale',
     'edgeDockBubbleSize', 'edgeDockBubbleCustomScale', 'edgeDockMacBackdrop', 'edgeDockWindowsBackdrop',
     'edgeDockRunningIndicatorEnabled', 'edgeDockWarnColors', 'edgeDockHistoryOpenMode', 'edgeDockHaptic',
     'notchHoverAction', 'notchShape', 'notchSize', 'notchCustomScale',
@@ -1080,6 +1098,13 @@ function cancelAntigravityManagedAccountLogin(...args) { return antigravityAccou
 function removeAntigravityManagedAccount(...args) { return antigravityAccountService().removeAntigravityManagedAccount(...args); }
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
+// Keep the last accepted local sign-in available to subscription editors.
+function persistAntigravityLocalAccount(accountEmail) {
+  if (!accountEmail.includes('@') || settings.antigravityLocalAccount?.accountEmail === accountEmail) return;
+  settings.antigravityLocalAccount = { accountEmail };
+  if (saveSettings()) queueMicrotask(pushSettingsToRenderer);
+}
+
 const { createMimoAccountService } = require('./providers/mimo/accountService');
 let mimoAccountsOwner;
 function mimoAccountService() {
@@ -1139,6 +1164,7 @@ let cursorAccountsOwner;
 function cursorAccountService() {
   return cursorAccountsOwner ||= createCursorAccountService({
     isExternalAgentActive,
+    fetch: electronLimitsFetch(),
     getCursorDisabledAccountIds: () => settings?.cursorDisabledAccountIds,
     getCursorManualAccountIds: () => settings?.cursorManualAccountIds,
     setCursorDisabledAccountIds: value => { settings.cursorDisabledAccountIds = value; },
@@ -1257,6 +1283,7 @@ function credentialProbeDeps(renewed = {}) {
 function electronLimitsDeps() {
   return {
     fetch: electronLimitsFetch(),
+    resolveLimitsCliEnv,
     mimoExchangeFetch: ensureMimoExchangeFetch(),
     museWebFetch: ensureMimoExchangeFetch(),
     claudeWebFetch: electronClaudeWebFetch,
@@ -1276,6 +1303,7 @@ function electronLimitsDeps() {
     resolveClaudeWebCredential: (account) => claudeAccountService().resolveCredential(account),
     onStepfunTokenRenewed: persistStepfunTokenRenewal,
     onAntigravityCredentialsRenewed: persistAntigravityCredentialsRenewal,
+    onAntigravityLocalAccountObserved: persistAntigravityLocalAccount,
     resolveWorkbuddyManagedCredential: (account, options) => workbuddyAccountService().resolveCredential(account, options),
     onThirdPartyCredentialsRenewed: persistThirdPartyCredentialsRenewal,
     onThirdPartyAccountKeyResolved: persistThirdPartyAccountKey,
@@ -1312,7 +1340,7 @@ let settingsLocalLimits = null;
 let settingsLimitsRevision = 0;
 let settingsLimitsPushQueued = false;
 function updateSettingsLocalLimits(limits) {
-  settingsLocalLimits = { deviceId: settings.deviceId, limits, revision: ++settingsLimitsRevision };
+  settingsLocalLimits = projectDesktopPlanLabels({ deviceId: settings.deviceId, limits, revision: ++settingsLimitsRevision });
   if (settingsLimitsPushQueued) return;
   settingsLimitsPushQueued = true;
   // Limit rows commit before probe-finish. Send the result and the final probe
@@ -2224,6 +2252,7 @@ function readSettings() {
     merged.codexResetForecastEnabled = parseBoolean(merged.codexResetForecastEnabled, false);
     merged.workbuddyQuotaTotalEnabled = parseBoolean(merged.workbuddyQuotaTotalEnabled, false);
     merged.limitsHistoryOpenMode = normalizeHistoryOpenMode(merged.limitsHistoryOpenMode);
+    merged.limitsHistoryWindows = normalizeLimitsHistoryWindows(merged.limitsHistoryWindows);
     merged.showCodexAdditionalLimits = parseBoolean(merged.showCodexAdditionalLimits, true);
     merged.opencodeLocalLimitsEnabled = parseBoolean(merged.opencodeLocalLimitsEnabled, false);
     delete merged.workbuddyLocalAppEnabled;
@@ -2264,6 +2293,8 @@ function readSettings() {
     merged.dashboardBackdrop = normalizeDashboardBackdrop(saved.dashboardBackdrop ?? (saved.dashboardFlat === true ? 'solid' : 'inherit'));
     merged.dashboardWindowBehavior = normalizeWindowBehavior(merged.dashboardWindowBehavior, 'normal');
     merged.dashboardFlowMode = normalizeDashboardFlowMode(merged.dashboardFlowMode);
+    merged.dashboardShowFlowTooltips = parseBoolean(merged.dashboardShowFlowTooltips, true);
+    merged.dashboardRibbonMode = normalizeDashboardRibbonMode(merged.dashboardRibbonMode);
     merged.dashboardVisiblePeriods = normalizeDashboardPeriods(merged.dashboardVisiblePeriods);
     merged.dashboardFollowPeriodTabs = parseBoolean(merged.dashboardFollowPeriodTabs, false);
     merged.dashboardShowVelocity = parseBoolean(merged.dashboardShowVelocity, true);
@@ -2355,9 +2386,12 @@ function readSettings() {
     merged.notchCustomLayout = normalizeTrayLayout(merged.notchCustomLayout);
     merged.notchDisplayId = normalizeEdgeDockDisplayId(merged.notchDisplayId);
     merged.edgeDockEnabled = parseBoolean(merged.edgeDockEnabled, false);
+    merged.edgeDockAllDisplays = parseBoolean(merged.edgeDockAllDisplays, false);
     merged.edgeDockRefreshEnabled = parseBoolean(merged.edgeDockRefreshEnabled, false);
     merged.edgeDockRunningIndicatorEnabled = parseBoolean(merged.edgeDockRunningIndicatorEnabled, true);
     merged.edgeDockSide = normalizeEdgeDockSide(merged.edgeDockSide);
+    merged.edgeDockAllDisplaysSide = merged.edgeDockAllDisplaysSide == null ? null : normalizeEdgeDockSide(merged.edgeDockAllDisplaysSide);
+    merged.edgeDockDisplayPlacements = normalizeEdgeDockDisplayPlacements(merged.edgeDockDisplayPlacements);
     merged.edgeDockFloatingX = normalizeEdgeDockFloatingX(merged.edgeDockFloatingX);
     merged.edgeDockOffset = normalizeEdgeDockOffset(merged.edgeDockOffset);
     merged.edgeDockDisplayId = normalizeEdgeDockDisplayId(merged.edgeDockDisplayId);
@@ -2750,11 +2784,12 @@ function applyNativeMaterial(source = settings) {
   syncNativeMaterialVisibility(mainWindow, nativeMaterialOptions(source));
   syncNativeMaterialVisibility(dashboardWindow, nativeMaterialOptions(source, true));
   const windowsMaterial = { enabled: nativeBlurEnabled(source), mode: source.windowsBackdrop };
-  const hadAccent = windowsAccentActive(mainWindow);
+  const previousBackdrop = windowsAppliedBackdrop(mainWindow);
+  const previousFallback = windowsBackdropFallback(mainWindow);
   syncWindowsBackdrop(mainWindow, windowsMaterial);
   syncDashboardWindowsBackdrop(dashboardWindow, source);
   limitsHistoryController?.syncMaterial();
-  return hadAccent !== windowsAccentActive(mainWindow);
+  return previousBackdrop !== windowsAppliedBackdrop(mainWindow) || previousFallback !== windowsBackdropFallback(mainWindow);
 }
 
 function withHistoryPreview(stats, devices) {
@@ -2867,6 +2902,7 @@ async function limitsHistoryPayload(key, { dock = false } = {}) {
     provider: provider.provider,
     label: historyProviderCatalog.find(entry => entry.id === provider.provider)?.label || provider.provider,
     account: presented.accountDisplayName || account || provider.accountName || provider.accountLabel || '',
+    preferredWindow: limitsHistoryWindow(settings?.limitsHistoryWindows, provider.provider),
     updatedAt: provider.updatedAt,
     locale, textScale: fontSettingsApi.textScaleForSize(settings?.textSize),
     color: palette[colorId] || palette.default,
@@ -2886,9 +2922,23 @@ function getLimitsHistoryController() {
     isOwner: win => win === mainWindow || win === dashboardWindow,
     read: limitsHistoryPayload,
     getOpenMode: () => settings.limitsHistoryOpenMode,
+    rememberWindow: rememberLimitsHistoryWindow,
     getMaterialOptions: () => ({ ...nativeMaterialOptions(), windowsBackdrop: settings.windowsBackdrop, radius: 14 })
   });
   return limitsHistoryController;
+}
+
+// The quota-history card remembers the window the user last read for a
+// provider. The key names a window of that provider, is normalized at this
+// boundary, and is ignored by the card when it no longer matches a window.
+// Presentation only: no limit is re-fetched and no history is rewritten.
+function rememberLimitsHistoryWindow(provider, windowKey) {
+  if (!normalizeHistoryWindowKey(windowKey)) return;
+  const next = setLimitsHistoryWindow(settings?.limitsHistoryWindows, provider, windowKey);
+  if (JSON.stringify(next) === JSON.stringify(normalizeLimitsHistoryWindows(settings?.limitsHistoryWindows))) return;
+  const previous = settings.limitsHistoryWindows;
+  settings.limitsHistoryWindows = next;
+  if (!saveSettings()) settings.limitsHistoryWindows = previous;
 }
 let statsPushSource = null;
 let statsPushRevision = 0;
@@ -3002,6 +3052,7 @@ function exportIntervalMs() {
 let suppressNextBlurHide = false;
 let recentPopoverBlur = null;
 const providerTrayIcons = {};
+const trayIconSources = new WeakMap();
 let registeredWindowToggleShortcut = '';
 let windowToggleShortcutRegistered = false;
 let defaultTrayIcon = null;
@@ -3315,7 +3366,14 @@ async function startEmbeddedHub() {
       secret: settings.hubHostSecret,
       syncSessionTitles: settings.hubSyncSessionTitles === true,
       dataFile: hubDataFile(),
-      logger: { error: (err) => console.log(`[hub] ${err?.message || err}`) }
+      onFailure(error) {
+        if (embeddedHub?.hub !== hub) return;
+        embeddedHub = null;
+        embeddedHubError = { code: error.code || 'error', message: error.message, port };
+        stopHostStats();
+        sendHubPush({ type: 'error', info: getHubInfo() });
+        if (settings.hubMode === 'host') startLocalCollector();
+      }
     });
     await hub.start();
     embeddedHub = { hub, port, secret: settings.hubHostSecret };
@@ -3459,13 +3517,13 @@ async function requestSyncContent(context, pathname, method, body) {
       || (method === 'PUT' && /^\/api\/sync\/titles\//.test(pathname) && body?.enabled === false))) {
     const hub = embeddedHub.hub;
     try {
-      if (pathname === '/api/sync/content') return { status: 200, body: hub.getSyncContent() };
+      if (pathname === '/api/sync/content') return { status: 200, body: await hub.getSyncContent() };
       const match = pathname.match(/^\/api\/sync\/settings\/(modelAliases|customPricing|limitAccountPresentation)$/);
       if (match) return { status: 200, body: { ok: true, ...(method === 'PUT'
-        ? hub.setSyncSettings(match[1], body) : hub.getSyncSettings(match[1])) } };
+        ? await hub.setSyncSettings(match[1], body) : await hub.getSyncSettings(match[1])) } };
       const titleMatch = pathname.match(/^\/api\/sync\/titles\/([^/]+)$/);
       if (titleMatch && method === 'PUT') return { status: 200,
-        body: { ok: true, ...hub.setSyncTitlePolicy(decodeURIComponent(titleMatch[1]), body.enabled, body.owner, body.claim) } };
+        body: { ok: true, ...await hub.setSyncTitlePolicy(decodeURIComponent(titleMatch[1]), body.enabled, body.owner, body.claim) } };
       return { status: 404, body: null };
     } catch (error) {
       if (error.code === 'forbidden' || error.code === 'title_owner_changed') return { status: 403, body: { error: error.code } };
@@ -3619,6 +3677,11 @@ const subscriptionQueues = new Map();
 // matching the stamp, which settles it before this is consulted.
 let lastSubscriptionCatchUp = { hub: '', version: '', at: 0 };
 const SUBSCRIPTION_RETRY_MS = 60000;
+// Monotonic version token for local-mode subscription writes so two windows
+// (Widget and Dashboard) saving against the same snapshot cannot silently
+// overwrite each other.
+let localSubscriptionsSeq = 0;
+let localSubscriptionsVersion = '';
 
 function subscriptionsAreShared() {
   return settings?.hubMode === 'client' || settings?.hubMode === 'host' || settings?.hubMode === 'icloud';
@@ -3664,6 +3727,10 @@ function cacheSharedSubscriptions(doc, hub) {
   if (changed) {
     settings.subscriptions = doc.subscriptions;
     settings.subscriptionsCacheHub = hub;
+    if (typeof localSubscriptionsVersion === 'string') {
+      localSubscriptionsSeq += 1;
+      localSubscriptionsVersion = `local:${localSubscriptionsSeq}`;
+    }
     persistSubscriptionState();
   }
   // Cache ownership commits in memory even when disk persistence fails. Only
@@ -3722,8 +3789,10 @@ function hubChangedError() {
 function subscriptionsEndpoint() {
   const { url: hubUrl, secret } = effectiveHubConfig();
   if (!hubUrl) return null;
+  const base = hubUrl.replace(/\/$/, '');
   return {
-    url: `${hubUrl.replace(/\/$/, '')}/api/subscriptions`,
+    url: `${base}/api/subscriptions`,
+    v2Url: `${base}/api/v2/subscriptions`,
     headers: secret ? { authorization: `Bearer ${secret}` } : {}
   };
 }
@@ -3749,7 +3818,7 @@ async function fetchSharedSubscriptions() {
 function staleSubscriptionWriteError(current, hub) {
   const error = new Error('stale_write');
   error.code = 'stale_write';
-  if (current && subscriptionOpIsCurrent(hub)) cacheSharedSubscriptions(current, hub);
+  if (current && subscriptionOpIsCurrent(hub)) error.refreshed = cacheSharedSubscriptions(current, hub);
   return error;
 }
 
@@ -3783,7 +3852,7 @@ async function writeSharedSubscriptionsNow(list, hub, baseUpdatedAt) {
   }
   if (settings.hubMode === 'host' && embeddedHub) {
     try {
-      const stored = embeddedHub.hub.setSubscriptions(list, baseUpdatedAt);
+      const stored = await embeddedHub.hub.setSubscriptions(list, baseUpdatedAt);
       if (subscriptionOpIsCurrent(hub)) cacheSharedSubscriptions(stored, hub);
       return;
     } catch (error) {
@@ -3793,12 +3862,17 @@ async function writeSharedSubscriptionsNow(list, hub, baseUpdatedAt) {
   }
   const endpoint = subscriptionsEndpoint();
   if (!endpoint) throw new Error('hub not configured');
-  const response = await fetchFromHub(endpoint.url, {
+  // Written through the version 2 route. A hub built before plan history,
+  // unbinding, custom services and credits does not have it and stores nothing
+  // (its old route would store the list without them and still answer 200), so
+  // it has to be updated before this device can write.
+  const response = await fetchFromHub(endpoint.v2Url, {
     method: 'PUT',
     headers: { 'content-type': 'application/json', ...endpoint.headers },
     body: JSON.stringify({ subscriptions: list, baseUpdatedAt }),
     signal: AbortSignal.timeout(15_000)
   });
+  if (response.status === 404) throw Object.assign(new Error('hub_outdated'), { code: 'hub_outdated' });
   // Someone else wrote the list since this device last read it. Overwriting would
   // erase their records silently, and they exist nowhere else.
   if (response.status === 409) throw staleSubscriptionWriteError(await response.json().catch(() => null), hub);
@@ -3850,6 +3924,9 @@ function currentHubIdentity() {
 }
 
 function subscriptionDocumentVersion(doc) {
+  if (!subscriptionsAreShared()) {
+    return typeof localSubscriptionsVersion === 'string' ? localSubscriptionsVersion : '';
+  }
   if (!doc) return '';
   return settings?.hubMode === 'icloud'
     ? String(doc.revisionToken || '')
@@ -3938,6 +4015,7 @@ function subscriptionWriteFailureCode(error) {
   if (error?.code === 'rejected') return 'hub_rejected';
   if (error?.code === 'write_failed') return 'write_failed';
   if (error?.code === 'hub_changed') return 'hub_changed';
+  if (error?.code === 'hub_outdated') return 'hub_outdated';
   if (typeof settings !== 'undefined' && settings?.hubMode === 'icloud') {
     return error?.code === 'icloud_unavailable' || error?.code === 'icloud_stopped' || error?.code === 'icloud_adoption_unconfirmed'
       ? error.code
@@ -4040,8 +4118,11 @@ async function refreshSharedSubscriptionsNow({ seedFromLocal = false } = {}) {
         // The seed failed, so the empty document must not stay installed: in
         // shared mode it is what the UI reads, and the user would watch every
         // record they entered vanish with only a console line to explain it.
-        hubSubscriptions = previous;
-        hubSubscriptionsHub = previousHub;
+        // Only that document, though: another hub's may have replaced it since.
+        if (hubSubscriptions === doc) {
+          hubSubscriptions = previous;
+          hubSubscriptionsHub = previousHub;
+        }
         throw error;
       }
     }
@@ -4139,6 +4220,10 @@ async function saveSubscriptions(list, base) {
   // configured, and the write it guards is the one that never reaches a hub.
   if (String(base?.hub || '') !== currentHubIdentity()) throw hubChangedError();
   if (!subscriptionsAreShared()) {
+    if (typeof localSubscriptionsVersion === 'string' && localSubscriptionsVersion
+      && String(base?.updatedAt || '') !== localSubscriptionsVersion) {
+      throw Object.assign(new Error('stale_write'), { code: 'stale_write' });
+    }
     settings.subscriptions = subscriptionDisplay.normalizeSubscriptions(list, { currencyApi: { normalizeCurrency } });
     // Editing here makes the list this device's own again, so a later hub join
     // offers these records instead of treating them as some other hub's cache.
@@ -4150,6 +4235,10 @@ async function saveSubscriptions(list, base) {
       const error = new Error('settings write failed');
       error.code = 'write_failed';
       throw error;
+    }
+    if (typeof localSubscriptionsVersion === 'string') {
+      localSubscriptionsSeq += 1;
+      localSubscriptionsVersion = `local:${localSubscriptionsSeq}`;
     }
     pluginRuntime?.refreshBusinessData();
     return settingsForRenderer();
@@ -4257,6 +4346,7 @@ async function startIcloudCollector() {
     store,
     deviceId: settings.deviceId,
     retiredDeviceIds: settings.icloudRetiredDeviceIds || [],
+    devicePublishIntervalMs: ICLOUD_DEVICE_PUBLISH_INTERVAL_MS,
     historyEnabled: () => settings?.historyEnabled !== false,
     staleAfterMs: 10 * 60 * 1000,
     onStats: (stats) => {
@@ -4411,10 +4501,11 @@ function startSyncCollector() {
   const syncUploadScheduler = createSyncUploadScheduler({
     intervalMs: syncUploadIntervalMs(),
     upload: postToHub,
+    canUpload: () => !isExternalAgentActive(),
     onError: (error) => console.log(`[sync-collector] post failed: ${error.message}`)
   });
   const sink = {
-    async enqueue(summary, revision) {
+    async enqueue(summary, revision, deferUpload) {
       seedInitialLimitProviders(summary);
       if (isExternalAgentActive()) { usageTransform.forget(); return; }
       const visibleSummary = {
@@ -4428,7 +4519,7 @@ function startSyncCollector() {
         generation: hubModeGeneration,
         widgetProducerOwner
       });
-      await syncUploadScheduler.enqueue(visibleSummary, revision);
+      await syncUploadScheduler.enqueue(visibleSummary, revision, deferUpload);
     },
     flush: () => syncUploadScheduler.flush(),
     stop: () => syncUploadScheduler.stop()
@@ -4473,50 +4564,15 @@ function startHostCollector() {
           || options.identity !== getSyncContentRuntime().status().identity
           || !sameDestination(uploadContext, syncContentContext())
           || visibleSummary.deviceId !== syncContentContext().deviceId) return;
-        const stale = settings.lastPostedDeviceId;
-        if (stale && stale !== visibleSummary.deviceId) {
-          handle.hub.deleteDevice(stale);
-        }
-        let projects;
-        const getAllTimeProjectsRevision = () => (projects ??= projectPageUpload(visibleSummary))?.revision;
-        const payload = syncPayload(visibleSummary, { ...options, getAllTimeProjectsRevision });
-        const accepted = embeddedHub.hub.ingest(payload);
-        if (projects && payload.allTimeProjectsRevision && !handle.hub.getProjectPages(payload.deviceId)) {
-          try {
-            for (const page of projectUploadPages(projects)) {
-              const result = handle.hub.acceptProjectPage(payload.deviceId, page);
-              if (result.status !== 200) throw new Error(`Hub returned ${result.status}`);
-              if (result.complete) break;
-            }
-          } catch (error) {
-            console.log(`[host-ingest] all-time project upload deferred: ${error.message}`);
-          }
-        }
-        const fixedRangeAt = JSON.stringify([visibleSummary.updatedAt, options.sessionTitleSyncGeneration, visibleSummary.projectsEnabled !== false, visibleSummary.nativeRangeWindows, Boolean(visibleSummary.dailySessionPeriods)]);
-        if (visibleSummary.nativeRanges && handle.fixedRangeAt !== fixedRangeAt) {
-          try {
-            const publish = record => {
-              try {
-                for (const page of fixedRangeUploadPages(record, options)) {
-                  const accepted = handle.hub.acceptFixedRange(record.deviceId, page);
-                  if (accepted.status !== 200) return false;
-                  if (accepted.complete) return true;
-                }
-              } catch (error) {
-                if (!record.dailySessionPeriods || !(error instanceof RangeError)) throw error;
-              }
-              return false;
-            };
-            if (publish(visibleSummary)) handle.fixedRangeAt = fixedRangeAt;
-            else if (visibleSummary.dailySessionPeriods) publish({ ...visibleSummary, dailySessionPeriods: undefined });
-          } catch (error) {
-            console.log(`[host-ingest] fixed range upload deferred: ${error.message}`);
-          }
-        }
-        if (visibleSummary.dailySessionPeriods && handle.fixedRangeAt === fixedRangeAt
-          && payload.history?.dailyTotalsOmitted > 0 && accepted.history?.summary?.activeDaysComplete !== true) {
-          embeddedHub.hub.restoreHistory(syncPayload(visibleSummary, { ...options, pagedSessions: true }));
-        }
+        const { nativeSessions: _sessions, nativeProjects: _projects, ...summary } = visibleSummary;
+        if (summary.allTime?.sessions) summary.allTime = { ...summary.allTime, sessions: undefined };
+        const payload = {
+          summary,
+          stale: settings.lastPostedDeviceId,
+          options: { syncSessionTitles: options.syncSessionTitles, sessionTitleSyncGeneration: options.sessionTitleSyncGeneration }
+        };
+        await embeddedHub.hub.ingest(payload);
+        if (handle !== embeddedHub || options.signal.aborted || !sameDestination(uploadContext, syncContentContext())) return;
         if (settings.lastPostedDeviceId !== visibleSummary.deviceId) {
           settings.lastPostedDeviceId = visibleSummary.deviceId;
           saveSettings();
@@ -4570,7 +4626,8 @@ function startHostStats() {
   embeddedHubUnsub = embeddedHub.hub.onStats((stats, reason) => emit(stats, reason || 'hub'));
   // Prime the renderer with the current snapshot so it isn't blank until the
   // first collector tick lands.
-  emit(embeddedHub.hub.getStats(), 'snapshot');
+  embeddedHub.hub.getStats().then(stats => emit(stats, 'snapshot'))
+    .catch(error => console.log('[hub] snapshot failed:', error.message));
 }
 
 // Detection status is about this machine's local files, so stamp the freshly
@@ -4604,10 +4661,18 @@ function injectLocalDeviceStatus(stats) {
   if (mode !== 'local') {
     snapshotLocalDevices.set(stats, { localDevice: lastCollectedDevice });
     delete stats.localFixedRangeRevision;
-    if (settings?.hubMode === 'client' && ownsUsageRuntime() && lastCollectedDevice?.nativeRanges
+    const icloud = settings?.hubMode === 'icloud';
+    if ((settings?.hubMode === 'client' || icloud) && ownsUsageRuntime() && lastCollectedDevice
       && stats.devices.some(device => device.deviceId === lastCollectedDevice.deviceId
         && device.updatedAt === lastCollectedDevice.updatedAt)) {
-      stats.localFixedRangeRevision = JSON.stringify([lastCollectedDevice.deviceId, lastCollectedDevice.updatedAt]);
+      const { deviceId, updatedAt, nativeRanges } = lastCollectedDevice;
+      if (nativeRanges) stats.localFixedRangeRevision = JSON.stringify([deviceId, updatedAt]);
+      // The cloud revision may still describe an older scan during the queued
+      // write. The captured local scan owns this device's detail for these stats.
+      if (icloud && stats.fixedRangeRevisions && Object.hasOwn(stats.fixedRangeRevisions, deviceId)) {
+        const { [deviceId]: _published, ...remoteRevisions } = stats.fixedRangeRevisions;
+        stats.fixedRangeRevisions = remoteRevisions;
+      }
     }
   }
   return stats;
@@ -4942,7 +5007,7 @@ function sendPush(payload, options = {}) {
     }
     scheduleMacWidgetSnapshot(visibleStats, options.widgetProducerOwner);
     pluginRuntime?.publishStats(visibleStats, latestStats);
-    updateEdgeDockCells(visibleStats);
+    updateEdgeDockCells(visibleStats, { accounting: true });
     syncCodexPresentationActiveAccount();
     updateTrayDisplay();
     if (!options.skipExport && settings.exportAutoEnabled && settings.exportDir && Date.now() - lastExportAt >= exportIntervalMs()) {
@@ -5118,8 +5183,6 @@ function updateTrayDisplay({ wakeRenderer = true } = {}) {
     && providerTrayIcons[mode];
   const customImageMode = mode === 'custom' && providerTrayIcons.custom;
   const text = trayImageMode || customImageMode ? '' : limitText;
-  if (trayShowsTitle(process.platform)) tray.setTitle(text);
-  tray.setToolTip('');
   // Icon: rendered bars image in bar modes, otherwise the app icon.
   let icon = null;
   if (barsImageMode || trayImageMode || customImageMode) {
@@ -5128,8 +5191,22 @@ function updateTrayDisplay({ wakeRenderer = true } = {}) {
     const usageIconId = pickUsageTrayIconId(visibleStats, mode, Object.keys(providerTrayIcons));
     if (usageIconId) icon = providerTrayIcons[usageIconId];
   }
-  tray.setImage(icon || getDefaultTrayIcon());
+  icon ||= getDefaultTrayIcon();
+  if (process.platform === 'darwin') {
+    const previous = appliedMacTrayAppearance.get(tray);
+    if (previous && previous.text === text && previous.icon === icon) return;
+    if (previous?.text !== text) tray.setTitle(text);
+    if (!previous) tray.setToolTip('');
+    if (!previous || previous.icon !== icon) tray.setImage(icon);
+    appliedMacTrayAppearance.set(tray, { text, icon });
+    return;
+  }
+  if (trayShowsTitle(process.platform)) tray.setTitle(text);
+  tray.setToolTip('');
+  tray.setImage(icon);
 }
+
+const appliedMacTrayAppearance = new WeakMap();
 
 function recordDiagnosticEvent(event) {
   diagnosticJournal.record({
@@ -5535,21 +5612,31 @@ function settingsForRenderer() {
     expose: ['hubHostSecret', 'secret']
   });
   const rendererSettings = { ...settings };
+  rendererSettings.edgeDockSide = edgeDockSideForMode(settings);
+  delete rendererSettings.edgeDockAllDisplaysSide;
+  delete rendererSettings.edgeDockDisplayPlacements;
   delete rendererSettings.icloudRetiredDeviceIds;
   delete rendererSettings.icloudWriterId;
   delete rendererSettings.limitAccountPresentationCacheIdentity;
   delete rendererSettings.limitAccountPresentationPending;
   delete rendererSettings.syncContentState;
   delete rendererSettings.pluginSkinRef;
+  delete rendererSettings.antigravityLocalAccount;
   // Usage retained for untracked clients: only the collector transform reads
   // it, and it is most of the settings payload a renderer would clone and keep.
   delete rendererSettings.archivedClientUsage;
   rendererSettings.pluginAuthorSkin = normalizePluginAuthorSkin(settings.pluginAuthorSkin);
   for (const key of rendererOmittedAccountKeys()) delete rendererSettings[key];
   const locale = trayMenuLocale();
+  const localAntigravityEmail = String(settings.antigravityLocalAccount?.accountEmail || '').trim().toLowerCase();
+  const showLocalAntigravityAccount = settings.antigravityQuotaSource === 'auto' && settings.limitsEnabled !== false
+    && parseLimitProviders(settings.limitProviders).includes('antigravity') && localAntigravityEmail.includes('@');
   return {
     ...rendererSettings,
-    windowsAccentActive: windowsAccentActive(mainWindow),
+    antigravityLocalAccount: showLocalAntigravityAccount ? {
+      provider: 'antigravity', accountEmail: localAntigravityEmail, accountKey: antigravityAccountKey(localAntigravityEmail)
+    } : null,
+    windowsAppliedBackdrop: windowsAppliedBackdrop(mainWindow),
     windowsBackdropFallback: windowsBackdropFallback(mainWindow),
     syncContentStatus: getSyncContentRuntime().status(),
     locale,
@@ -5582,7 +5669,7 @@ function settingsForRenderer() {
     limitAccountForms: limitAccountFormsForRenderer(),
     limitConnectionSources: limitConnectionSourcesForRenderer(),
     currencyRatesEffective: effectiveRates || resolveEffectiveRates(rateCache?.rates || {}, settings?.currencyRates || {}),
-    currencyRateInfo: rateCache ? { source: rateCache.source, date: rateCache.date, fetchedAt: rateCache.fetchedAt } : null,
+    currencyRateInfo: cachedRateInfo(rateCache, normalizeCurrency(settings.currency)),
     windowToggleShortcutStatus: currentWindowToggleShortcutStatus(),
     networkProxySource: networkProxySource(settings, process.env)
   };
@@ -5780,6 +5867,7 @@ function ensureNotchController() {
         ? { dark: options.dark, tintBackground: options.tintBackground } : null;
     },
     createGlass: (win) => createMacLiquidGlass(win, { shaped: true }),
+    createNativeWave: (win) => createMacNotchWave(win),
     applyShapeMask: (win, commands, width, height, display) => {
       const { buffer, pixelWidth, pixelHeight } = rasterizeMask(toPolygons(commands), width, height, display?.scaleFactor || 2);
       return applyVibrancyMask(win, { buffer, pixelWidth, pixelHeight }, width, height);
@@ -5887,14 +5975,20 @@ function edgeDockAppearance(rendererSettings = settingsForRenderer()) {
   };
 }
 
-// The dock's live-rate readout keeps its own tracker, fed from the same stats
-// pushes, so it works whether or not the widget's footer rate is switched on.
-const EDGE_DOCK_RATE_ACTIVE_MS = 8000;
-const EDGE_DOCK_RATE_CLEAR_MS = 3 * 60 * 1000;
-let edgeDockRateTracker = null;
-const edgeDockRateHistory = tokenRateApi.createLiveTokenRateHistory();
-let edgeDockRateContext = '';
-let edgeDockRateTimer = null;
+// A display scope owns one sample and history, even when several windows read it.
+const DESKTOP_LIVE_RATE_ACTIVE_MS = 8000;
+const DESKTOP_LIVE_RATE_CLEAR_MS = 3 * 60 * 1000;
+const desktopLiveRateScopes = new Map();
+const emptyDesktopLiveRate = { sample: null, history: [] };
+let desktopLiveRateAliases = '';
+let desktopLiveRateTimer = null;
+let desktopLiveRate = emptyDesktopLiveRate;
+let desktopLiveRateKey = '';
+let widgetLiveRateEnabled = false;
+let dashboardLiveRates = { all: emptyDesktopLiveRate, devices: {} };
+let dashboardLiveRatesKey = '';
+let dashboardLiveRatesSent = null;
+let desktopLiveRateAccounting = null;
 
 function configuredDockItemLists() {
   return [...(settings?.edgeDockEnabled !== false ? [settings?.edgeDockItems] : []),
@@ -5913,52 +6007,159 @@ function edgeDockShowsLiveRate() {
   ));
 }
 
-function edgeDockLiveRateSample(visibleStats) {
-  if (edgeDockRateTimer) clearTimeout(edgeDockRateTimer);
-  edgeDockRateTimer = null;
-  if (!edgeDockShowsLiveRate()) {
-    edgeDockRateTracker = null;
-    edgeDockRateHistory.reset();
-    edgeDockRateContext = '';
-    return null;
+function desktopLiveRateSample(scope, entries, context, { accounting, aliasesChanged, historyEnabled }) {
+  let state = desktopLiveRateScopes.get(scope);
+  if (!state) {
+    state = {
+      // Both the history and the expiry timer use epoch time.
+      tracker: tokenRateApi.createLiveTokenRateGroupTracker({
+        now: Date.now,
+        activeMs: DESKTOP_LIVE_RATE_ACTIVE_MS,
+        clearMs: DESKTOP_LIVE_RATE_CLEAR_MS
+      }),
+      history: tokenRateApi.createLiveTokenRateHistory(),
+      context: null
+    };
+    desktopLiveRateScopes.set(scope, state);
   }
-  const hubMode = settings?.hubMode;
-  const syncMode = tokenRateApi.isSharedSyncMode(hubMode);
-  const scope = syncMode && settings?.liveTokenRateScope !== 'device' ? 'all' : 'device';
-  const selection = tokenRateApi.selectLiveTokenRatePeriods(visibleStats, settings?.deviceId, hubMode, scope);
-  const context = [mode, hubMode || '', settings?.hubUrl || '', settings?.deviceId || '', settings?.clients || '', scope, selection.source].join('|');
-  if (!edgeDockRateTracker) {
-    edgeDockRateTracker = tokenRateApi.createLiveTokenRateGroupTracker({
-      // Expiry timers subtract Date.now(), so samples must use epoch time too.
-      // The default monotonic clock would produce a negative delay and repeatedly
-      // repaint at the timer floor while a sample is retained.
-      now: Date.now,
-      activeMs: EDGE_DOCK_RATE_ACTIVE_MS,
-      clearMs: EDGE_DOCK_RATE_CLEAR_MS
-    });
+  if (state.context !== context) {
+    state.context = context;
+    state.tracker.reset(entries);
+    state.history.reset();
+  } else if (accounting) {
+    const result = state.tracker.observe(entries);
+    if (result.changed && !result.sample) state.history.reset();
+    if (historyEnabled) state.history.observe(result.sample);
+  } else if (aliasesChanged) {
+    // Keep the displayed reading while updating the next model-delta baseline.
+    state.tracker.observe(entries);
   }
-  if (context !== edgeDockRateContext) {
-    edgeDockRateContext = context;
-    edgeDockRateTracker.reset(selection.entries);
-    edgeDockRateHistory.reset();
-  } else {
-    const result = edgeDockRateTracker.observe(selection.entries);
-    if (result.changed && !result.sample) edgeDockRateHistory.reset();
-    // Only the side dock's speed card draws history. The Notch and sessions
-    // readouts share the live sample but do not create a chart demand.
-    const historyEnabled = settings?.edgeDockEnabled !== false && settings?.edgeDockItems?.some(item => item.type === 'stat' && item.metric === 'liveRate');
-    if (historyEnabled) edgeDockRateHistory.observe(result.sample);
-    else edgeDockRateHistory.reset();
+  if (!historyEnabled) state.history.reset();
+  return { sample: state.tracker.getSample(), history: state.history.getSamples() };
+}
+
+function projectDesktopLiveRates(stats, source, accounting, dashboardEnabled) {
+  const showWidget = settings?.showLiveTokenRate === true;
+  const dockEnabled = showWidget || edgeDockShowsLiveRate();
+  const requested = new Map();
+  const devices = new Set();
+  let allScope;
+  let localScope;
+  let desktopScope;
+  if (stats && (dockEnabled || dashboardEnabled)) {
+    const hubMode = settings?.hubMode;
+    const deviceId = settings?.deviceId;
+    const syncMode = tokenRateApi.isSharedSyncMode(hubMode);
+    const visibleStats = electronPresentationStats(stats);
+    const local = tokenRateApi.selectLiveTokenRatePeriods(visibleStats, deviceId, hubMode, 'device');
+    localScope = local.source;
+    const all = syncMode && (dashboardEnabled || settings?.liveTokenRateScope !== 'device')
+      ? tokenRateApi.selectLiveTokenRatePeriods(visibleStats, deviceId, hubMode, 'all')
+      : local;
+    if (dashboardEnabled) {
+      allScope = all.source;
+      requested.set(allScope, { entries: all.entries, historyEnabled: true });
+      for (const entry of all.entries) {
+        devices.add(entry.id);
+        requested.set(entry.id, { entries: [entry], historyEnabled: true });
+      }
+      // Use the same single-device selection as the dock, including when the
+      // all-devices selection has filtered a stale local device.
+      devices.add(local.source);
+      requested.set(local.source, { entries: local.entries, historyEnabled: true });
+    }
+    if (dockEnabled) {
+      const selection = settings?.liveTokenRateScope === 'device' ? local : all;
+      desktopScope = selection.source;
+      if (!requested.has(desktopScope)) {
+        const historyEnabled = showWidget || (settings?.edgeDockEnabled !== false
+          && settings?.edgeDockItems?.some(item => item.type === 'stat' && item.metric === 'liveRate'));
+        requested.set(desktopScope, { entries: selection.entries, historyEnabled });
+      }
+    }
   }
-  // A sample goes idle and then clears without any new push; re-project then.
-  const expiresAt = Math.min(...[edgeDockRateTracker.nextExpiryAt(), edgeDockRateHistory.nextExpiryAt()].filter(Boolean));
+
+  for (const key of desktopLiveRateScopes.keys()) {
+    if (!requested.has(key)) desktopLiveRateScopes.delete(key);
+  }
+  const localDevice = stats?.devices?.find(device => device.deviceId === settings?.deviceId);
+  const collectedClients = Array.isArray(localDevice?.trackedClients) ? [...localDevice.trackedClients].sort().join(',') : '';
+  // The local scope can switch from aggregate counters to the device's own counters.
+  const usesAggregateFallback = !tokenRateApi.isSharedSyncMode(settings?.hubMode) && !localDevice?.periods?.today;
+  const localContext = JSON.stringify([source, collectedClients, usesAggregateFallback]);
+  const aliases = JSON.stringify([settings?.modelAliases, settings?.modelAliasGrouping]);
+  const aliasesChanged = aliases !== desktopLiveRateAliases;
+  desktopLiveRateAliases = aliases;
+  const readings = new Map();
+  for (const [key, { entries, historyEnabled }] of requested) {
+    const remoteDevice = devices.has(key) && key !== localScope;
+    const context = remoteDevice ? source : localContext;
+    readings.set(key, desktopLiveRateSample(key, entries, context, { accounting, aliasesChanged, historyEnabled }));
+  }
+
+  if (desktopLiveRateTimer) clearTimeout(desktopLiveRateTimer);
+  desktopLiveRateTimer = null;
+  // Repaint when a headline goes idle or clears, or a chart point expires.
+  const expiresAt = Math.min(...[...desktopLiveRateScopes.values()].flatMap(({ tracker, history }) =>
+    [tracker.nextExpiryAt(), history.nextExpiryAt()].filter(Boolean)));
   if (Number.isFinite(expiresAt)) {
-    edgeDockRateTimer = setTimeout(() => {
-      edgeDockRateTimer = null;
+    desktopLiveRateTimer = setTimeout(() => {
+      desktopLiveRateTimer = null;
       repaintDockSurfaces();
     }, Math.max(0, expiresAt - Date.now()) + 20);
   }
-  return edgeDockRateTracker.getSample();
+  return {
+    desktop: readings.get(desktopScope) || emptyDesktopLiveRate,
+    dashboard: {
+      all: readings.get(allScope) || emptyDesktopLiveRate,
+      devices: Object.fromEntries([...devices].map(key => [key.slice('device:'.length), readings.get(key)]))
+    }
+  };
+}
+
+function sendDesktopLiveRateToWidget() {
+  const reading = desktopLiveRate;
+  sendMainWindowEvent('liveRate:push', reading, () => settings?.showLiveTokenRate === true && desktopLiveRate === reading);
+}
+
+function sendDesktopLiveRatesToDashboard() {
+  if (!dashboardStatsPushWanted() || dashboardLiveRatesSent === dashboardLiveRates) return;
+  try {
+    dashboardWindow.webContents.send('dashboard:liveRates', dashboardLiveRates);
+    dashboardLiveRatesSent = dashboardLiveRates;
+  } catch (_) {}
+}
+
+function updateDesktopLiveRate(
+  stats = edgeDockHasCurrentManualStats() || latestStatsMatchCurrentSource() ? edgeDockStats() : null,
+  { accounting = false } = {}
+) {
+  // A repaint can carry counters from before a manual refresh or under an old
+  // client selection. Seed from the accepted snapshot for this source only.
+  const source = JSON.stringify([hubModeGeneration, mode, settings?.hubMode, settings?.hubUrl, settings?.deviceId, settings?.clients]);
+  // A saved anchor or first-scan preview can restore old timing counters in
+  // stages. The first complete local record establishes the rate baseline.
+  const acceptAccounting = accounting && !(mode === 'local' && stats?.nativeRangesPending === true);
+  if (acceptAccounting) desktopLiveRateAccounting = stats ? { source, stats } : null;
+  else if (!stats || desktopLiveRateAccounting?.source !== source) desktopLiveRateAccounting = null;
+  const dashboardEnabled = settings?.dashboardShowVelocity !== false && dashboardWindow && !dashboardWindow.isDestroyed();
+  const { desktop, dashboard } = projectDesktopLiveRates(desktopLiveRateAccounting?.stats, source, acceptAccounting, dashboardEnabled);
+  const key = JSON.stringify(desktop);
+  const changed = key !== desktopLiveRateKey;
+  if (changed) {
+    desktopLiveRate = desktop;
+    desktopLiveRateKey = key;
+  }
+  const show = settings?.showLiveTokenRate === true;
+  if (show && (changed || !widgetLiveRateEnabled)) sendDesktopLiveRateToWidget();
+  widgetLiveRateEnabled = show;
+
+  const dashboardKey = JSON.stringify(dashboard);
+  if (dashboardKey !== dashboardLiveRatesKey) {
+    dashboardLiveRates = dashboard;
+    dashboardLiveRatesKey = dashboardKey;
+    sendDesktopLiveRatesToDashboard();
+  }
 }
 
 // Only ranges without a matching local snapshot need an asynchronous read.
@@ -5991,9 +6192,9 @@ function edgeDockStats() {
   return edgeDockHasCurrentManualStats() ? edgeDockManualStats.stats : latestStats;
 }
 
-function repaintDockSurfaces() {
+function repaintDockSurfaces(options) {
   const stats = edgeDockStats();
-  if (stats) updateEdgeDockCells(electronPresentationStats(stats));
+  if (stats) updateEdgeDockCells(electronPresentationStats(stats), options);
 }
 
 function edgeDockDerivedSelections() {
@@ -6189,19 +6390,21 @@ function edgeDockCellsFor(visibleStats, items = settings?.edgeDockItems, options
     syncActive: syncProvenanceActive(),
     items,
     showCodexAdditionalLimits: settings?.showCodexAdditionalLimits,
+    limitProviderHiddenItems: settings?.limitProviderHiddenItems,
     codexManagedAccounts: codexAccountsForRenderer(),
     activeCodexAccountId: codexPresentationPendingAccountId || codexPresentationActiveAccountId,
     limitsEnabled: settings?.limitsEnabled !== false,
     limitProviders: settings?.limitProviders,
     limitProviderOrder: settings?.limitProviderOrder,
-    liveRate: edgeDockLiveRateSample(visibleStats),
-    liveRateHistory: edgeDockRateHistory.getSamples(),
+    liveRate: desktopLiveRate.sample,
+    liveRateHistory: desktopLiveRate.history,
     tokenRateMode: settings?.tokenRateMode
   });
 }
 
-function updateEdgeDockCells(visibleStats) {
-  if ((!edgeDockController?.isRunning() && !notchController?.isRunning()) || !visibleStats) return;
+function updateEdgeDockCells(visibleStats, options) {
+  updateDesktopLiveRate(edgeDockHasCurrentManualStats() || latestStatsMatchCurrentSource() ? edgeDockStats() : null, options);
+  if (!visibleStats) return;
   if (edgeDockController?.isRunning()) pushEdgeDockCells(edgeDockCellsFor(visibleStats));
   if (notchController?.isRunning()) pushNotchCells(visibleStats);
 }
@@ -6332,6 +6535,7 @@ function ensureEdgeDockController() {
     onWebSurfaceChanged: () => { pluginRuntime?.refreshSurfaces(); syncPluginQuotaSurfaceDemand(); },
     installNonActivatingInput: (win) => process.platform === 'darwin' ? preventAppActivation(win)
       : installWindowsNonActivatingInput(win, { logger: (message) => console.log(message) }),
+    keepStationaryAcrossSpaces: (win) => keepStationaryAcrossSpaces(win),
     performHaptic: (pattern, performanceTime) => performMacHaptic({ pattern, performanceTime }),
     isFullScreen: createFullScreenProbe({ platform: process.platform, screen, logger: (message) => console.log(message) }),
     // The dock card's Switch button runs the same swap the Limits view does,
@@ -6341,13 +6545,19 @@ function ensureEdgeDockController() {
     onRefreshLimits: () => refreshStatsFromEdgeDock(),
     onRefreshLimitAccount: (providerId, account) => refreshLimitProvider(providerId, account),
     readLimitHistory: key => limitsHistoryPayload(key, { dock: true }),
+    rememberLimitHistoryWindow: rememberLimitsHistoryWindow,
     limitProbes: () => limitProbes,
     onOpenResetForecastSource: () => {
       if (isAllowedExternalUrl(CODEX_RESET_FORECAST_SOURCE_URL)) void shell.openExternal(CODEX_RESET_FORECAST_SOURCE_URL);
     },
     // The same setting the widget's rate readout toggles, so both stay in step.
     onToggleRateMode: toggleDockRateMode,
-    onPlacementChange: ({ side, offset, displayId, floatingX }) => {
+    onPlacementChange: ({ side, offset, displayId, floatingX }, { allDisplays }) => {
+      if (allDisplays) {
+        settings.edgeDockDisplayPlacements[displayId] = { side, offset, floatingX };
+        saveSettings();
+        return;
+      }
       settings.edgeDockSide = normalizeEdgeDockSide(side);
       settings.edgeDockFloatingX = normalizeEdgeDockFloatingX(floatingX);
       settings.edgeDockOffset = normalizeEdgeDockOffset(offset);
@@ -6363,19 +6573,14 @@ function ensureEdgeDockController() {
 function syncDockSurfaces(rendererSettings) {
   dockAppearancePreview = null;
   if (!settings || screenUiSuspended) return;
+  const stats = edgeDockStats();
+  const visibleStats = stats ? electronPresentationStats(stats) : null;
+  updateDesktopLiveRate(edgeDockHasCurrentManualStats() || latestStatsMatchCurrentSource() ? stats : null);
   syncNotch(rendererSettings);
   if (!canUseEdgeDock(settings)) {
     edgeDockController?.stop();
     edgeDockPeriodRead = null;
     scheduleEdgeDockPeriodRollover(null);
-    // The same sample feeds top-only rate and sessions items.
-    if (!notchController?.isRunning()) {
-      if (edgeDockRateTimer) clearTimeout(edgeDockRateTimer);
-      edgeDockRateTimer = null;
-      edgeDockRateTracker = null;
-      edgeDockRateContext = '';
-      edgeDockRateHistory.reset();
-    }
     syncPluginQuotaSurfaceDemand();
     return;
   }
@@ -6386,8 +6591,7 @@ function syncDockSurfaces(rendererSettings) {
   // Through the same path as a stats push, so the session-expiry timer is armed
   // from these cells too: a settings change replaces what is on screen just as a
   // push does, and skipping the reschedule here left the rail on a stale reading.
-  const stats = edgeDockStats();
-  if (stats) pushEdgeDockCells(edgeDockCellsFor(electronPresentationStats(stats)));
+  if (visibleStats) pushEdgeDockCells(edgeDockCellsFor(visibleStats));
   controller.sync();
   // Now that the controller is running (sync() starts it when enabled), arm the
   // timer against the cells that were just handed over.
@@ -6543,8 +6747,11 @@ function setEdgeDockFromMenu(patch = {}) {
   if (patch.edgeDockEnabled !== undefined) settings.edgeDockEnabled = parseBoolean(patch.edgeDockEnabled, false);
   if (patch.edgeDockMode !== undefined) settings.edgeDockMode = normalizeEdgeDockMode(patch.edgeDockMode);
   if (patch.edgeDockSide !== undefined) {
-    settings.edgeDockSide = normalizeEdgeDockSide(patch.edgeDockSide);
-    settings.edgeDockFloatingX = null;
+    if (settings.edgeDockAllDisplays === true) settings.edgeDockAllDisplaysSide = normalizeEdgeDockSide(patch.edgeDockSide);
+    else {
+      settings.edgeDockSide = normalizeEdgeDockSide(patch.edgeDockSide);
+      settings.edgeDockFloatingX = null;
+    }
   }
   saveSettings();
   // Also re-syncs the dock itself (pushSettingsToRenderer → syncEdgeDock).
@@ -6731,7 +6938,7 @@ function ensureTray() {
         notchHideSummaryInFullScreen: settings?.notchHideSummaryInFullScreen,
         edgeDockEnabled: settings?.edgeDockEnabled === true,
         edgeDockMode: settings?.edgeDockMode,
-        edgeDockSide: settings?.edgeDockSide,
+        edgeDockSide: edgeDockSideForMode(settings || {}),
         viewEnabled: {
           home: true,
           project: settings?.projectsEnabled !== false,
@@ -7120,6 +7327,7 @@ async function writeExportTo(dir, periods, options = {}) {
 }
 
 let manualStatsRefreshInFlight = null;
+let manualStatsRevision = 0;
 
 let fullUsageScanInFlight = null;
 let fullUsageScanRevision = 0;
@@ -7155,15 +7363,22 @@ function refreshManualStats() {
   void pluginRuntime?.refreshLimits().catch(error => console.log(`[plugins] Limits refresh failed: ${error.message}`));
   const revision = statsPushRevision;
   const request = { runtime, generation, promise: null };
-  request.promise = fetchStats({ force: true, todayOnly: true }).then((stats) => {
+  let cacheHubStats;
+  request.promise = fetchStats({
+    force: true,
+    todayOnly: true,
+    deferHubCache: (commit) => { cacheHubStats = commit; }
+  }).then((stats) => {
     // A manual refresh updates the dock once. A push received while this read was
     // pending has already taken over, so a late read must not replace it.
     if (runtime === deviceRuntimeHandle && generation === hubModeGeneration && revision === statsPushRevision) {
+      cacheHubStats?.();
       edgeDockManualStats = { stats, generation, runtime };
+      manualStatsRevision += 1;
       if (stats?.limits && stats.limits !== latestStats?.limits) {
         void getLimitsHistoryStore().record(currentHubStatsIdentity(), electronPresentationStats(stats).limits);
       }
-      repaintDockSurfaces();
+      repaintDockSurfaces({ accounting: true });
     }
     return stats;
   }).finally(() => {
@@ -7208,7 +7423,13 @@ async function fetchStats(options = {}) {
     return localDevice ? stats : { ...stats, nativeRangesPending: true, pendingPeriods: LOCAL_USAGE_WINDOWS };
   }
   if (settings.hubMode === 'host' && embeddedHub) {
-    return injectLocalDeviceStatus(embeddedHub.hub.getStats());
+    const handle = embeddedHub;
+    const stats = await handle.hub.getStats();
+    if (handle !== embeddedHub || !hubModeRequestIsCurrent(requestGeneration, 'host')) {
+      await modeQueue;
+      return fetchStats({ ...options, force: false, forceHistory: false, forceSelfSync: false });
+    }
+    return injectLocalDeviceStatus(stats);
   }
   if (settings.hubMode === 'icloud') {
     const stats = icloudRuntimeHandle?.getStats?.()
@@ -7248,7 +7469,15 @@ async function fetchStats(options = {}) {
       forceSelfSync: false
     });
   }
-  setLatestHubStatsCache(stats, 'client', requestGeneration, requestHubIdentity);
+  // Publishing callers can defer the cache write until their read wins. Keep
+  // the cache and published counters on the same side of the freshness check.
+  const cacheHubStats = () => {
+    if (hubModeRequestIsCurrent(requestGeneration, 'client', requestHubIdentity)) {
+      setLatestHubStatsCache(stats, 'client', requestGeneration, requestHubIdentity);
+    }
+  };
+  if (options.deferHubCache) options.deferHubCache(cacheHubStats);
+  else cacheHubStats();
   return injectLocalDeviceStatus(composeLocalSyncSummary(stats, lastCollectedDevice));
 }
 
@@ -7284,6 +7513,8 @@ let appUpdateLastAttemptAt = null;
 let appUpdateBackgroundTimer = null;
 let appUpdateNativeBusy = false;
 let appUpdateNativeConfigured = false;
+let appUpdateInstallerChecking = false;
+let verifyPendingWindowsInstaller = null;
 let appUpdateNativeState = {
   phase: 'idle',
   version: null,
@@ -7320,16 +7551,21 @@ function setNativeAppUpdateState(patch = {}) {
 
 function configureNativeAppUpdater() {
   if (appUpdateNativeConfigured) return;
-  appUpdateNativeConfigured = true;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
-  if (process.platform === 'win32' && appUpdateInstallSupport({
-    isPackaged: app.isPackaged, platform: process.platform, env: process.env
-  }).supported) {
-    // Keep NSIS updates in the running installation even if its registry records
-    // are missing. NsisUpdater forwards this through the installer's /D= option.
-    autoUpdater.installDirectory = path.dirname(process.execPath);
+  if (process.platform === 'win32' && app.isPackaged) {
+    if (appUpdateInstallSupport({ isPackaged: app.isPackaged, platform: process.platform, env: process.env }).supported) {
+      // Keep NSIS updates in the running installation even if its registry records
+      // are missing. NsisUpdater forwards this through the installer's /D= option.
+      autoUpdater.installDirectory = path.dirname(process.execPath);
+    }
+    const { windowsUpdatePublicKey } = require('../../package.json');
+    if (windowsUpdatePublicKey) {
+      const { configureWindowsUpdateProvider } = require('./windowsUpdateProvider');
+      verifyPendingWindowsInstaller = configureWindowsUpdateProvider(autoUpdater, windowsUpdatePublicKey);
+    }
   }
+  appUpdateNativeConfigured = true;
   // Notes for every release between this version and the latest, not only the
   // latest's, so the update card covers everything the user is about to receive.
   autoUpdater.fullChangelog = true;
@@ -7499,7 +7735,10 @@ async function runAppUpdateCheck({ force = false, bypassCooldown = false } = {})
   // owning the exit -- the one outcome this whole path exists to prevent. Checking
   // is worth less than that: after a spent attempt it can only find a version this
   // process is already refusing to download.
-  if (updateInstallQuit.isOutstanding()) return deriveAppUpdateState();
+  if (updateInstallQuit.isOutstanding() || appUpdateInstallerChecking) return deriveAppUpdateState();
+  // A signed Windows download uses the provider's current manifest until it
+  // finishes verification. A separate check could replace that manifest.
+  if (verifyPendingWindowsInstaller && appUpdateNativeBusy) return deriveAppUpdateState();
   if (appUpdateCheckPromise) {
     if (force) sendAppUpdatePush();
     const activeResult = await appUpdateCheckPromise;
@@ -7625,7 +7864,7 @@ async function downloadAndPrepareAppUpdate() {
   // Every entry point uses the same rule, for the same reason (see
   // runAppUpdateCheck): while the guard holds anything, nothing else drives the
   // updater.
-  if (updateInstallQuit.isOutstanding()) return deriveAppUpdateState();
+  if (updateInstallQuit.isOutstanding() || appUpdateInstallerChecking) return deriveAppUpdateState();
   if (appUpdateCheckPromise) await appUpdateCheckPromise;
   if (appUpdateNativeBusy) return deriveAppUpdateState();
   const latest = settings?.appUpdate?.lastKnownLatest || null;
@@ -7670,12 +7909,24 @@ async function installDownloadedAppUpdate() {
   // Waiting rather than refusing, since this one is a button press: the checks
   // below are read afterwards, when the update it is about to install is settled.
   if (appUpdateCheckPromise) await appUpdateCheckPromise;
+  if (appUpdateInstallerChecking) return deriveAppUpdateState();
   const latest = settings?.appUpdate?.lastKnownLatest || null;
   if (!downloadedAppUpdateMatchesLatest({
     phase: appUpdateNativeState.phase,
     downloadedVersion: appUpdateNativeState.version,
     latest
   })) return deriveAppUpdateState();
+  if (verifyPendingWindowsInstaller && !updateInstallQuit.isOutstanding()) {
+    appUpdateInstallerChecking = true;
+    try {
+      await verifyPendingWindowsInstaller(appUpdateNativeState.version);
+    } catch (error) {
+      setNativeAppUpdateState({ phase: 'error', progress: null, error: error?.message || String(error) });
+      return deriveAppUpdateState();
+    } finally {
+      appUpdateInstallerChecking = false;
+    }
+  }
   // quitAndInstall goes through before-quit, and electron-updater owns the
   // restart from there. Stand the forced exit down or the installer never runs.
   // Refused while an earlier request is still outstanding, and permanently once an
@@ -7927,12 +8178,16 @@ function createWindow(boundsOverride, options = {}) {
   for (const event of ['show', 'restore', 'closed']) {
     win.on(event, () => { if (win === mainWindow) cancelMainWindowHibernate(); });
   }
-  if (!options.previousWindow) win.webContents.on('did-finish-load', () => {
+  const widgetContents = win.webContents;
+  if (!options.previousWindow) widgetContents.on('did-finish-load', () => {
     // A window rebuilt after hibernation can share a renderer with the dock or
     // notch, which leaves an opaque canvas over the native material (as with
     // the Dashboard). Restore transparency on every completed load.
     if (process.platform === 'darwin') win.setBackgroundColor('#00000000');
-    if (win === mainWindow) lastRendererStatsFingerprint = null;
+    if (widgetContents === mainWindow?.webContents) {
+      lastRendererStatsFingerprint = null;
+      if (settings?.showLiveTokenRate === true) sendDesktopLiveRateToWidget();
+    }
     sendFloatingBubbleState();
     // Only report a window that is already on screen. A window still awaiting its
     // reveal reports isVisible() === false. loadWindowFile waits for renderer
@@ -8023,7 +8278,7 @@ function replaceMainWindow(bounds, options = {}) {
     const next = mainWindow;
     if (process.platform === 'win32') {
       if (windowsBackdropFallback(old) !== windowsBackdropFallback(next)
-        || windowsAccentActive(old) !== windowsAccentActive(next)) pushSettingsToRenderer();
+        || windowsAppliedBackdrop(old) !== windowsAppliedBackdrop(next)) pushSettingsToRenderer();
       sendFloatingBubbleState();
       if (old?.isMinimized()) next.minimize();
       else if (old?.isVisible()) {
@@ -8074,6 +8329,7 @@ function showDashboardWindow(win, bounds) {
     const [x, y] = win.getPosition();
     if (x !== bounds.x || y !== bounds.y) win.setPosition(bounds.x, bounds.y);
   }
+  sendDesktopLiveRatesToDashboard();
 }
 
 function persistDashboardWindowBounds(win) {
@@ -8134,6 +8390,7 @@ function createDashboardWindow() {
   const win = new BrowserWindow(windowOptions);
   dashboardWindow = win;
   dashboardWindowReady = false;
+  updateDesktopLiveRate();
   applyWindowsChrome(win, { round: true });
   suppressLinuxSystemContextMenu(win);
   applyDashboardWindowBehavior(win);
@@ -8169,13 +8426,28 @@ function createDashboardWindow() {
     boundsTimer = setTimeout(() => persistDashboardWindowBounds(win), 400);
   };
   for (const event of ['resize', 'resized', 'move', 'moved']) win.on(event, scheduleBoundsSave);
+  const sendLiveRatesOnReveal = () => {
+    if (dashboardStatsPushWanted()) {
+      sendDesktopLiveRatesToDashboard();
+      return;
+    }
+    // macOS can emit 'show' before the window reports itself visible.
+    const timer = setTimeout(() => {
+      if (!quitRequested && win === dashboardWindow) sendDesktopLiveRatesToDashboard();
+    }, 50);
+    timer.unref?.();
+  };
+  win.on('show', sendLiveRatesOnReveal);
+  win.on('restore', sendLiveRatesOnReveal);
   win.on('close', () => persistDashboardWindowBounds(win));
   win.on('closed', () => {
     clearTimeout(boundsTimer);
     if (dashboardWindow === win) {
       dashboardWindow = null;
       dashboardWindowReady = false;
+      dashboardLiveRatesSent = null;
       pendingDashboardWindowBounds = null;
+      updateDesktopLiveRate();
     }
   });
   win.loadFile(path.join(__dirname, 'renderer', 'dashboard', 'dashboard.html'))
@@ -8200,7 +8472,7 @@ async function resolveAllTimeProjects(stats, source, id) {
   try {
     let projects;
     if (config.hubMode === 'host') {
-      const snapshot = config.embeddedHub?.hub.getProjectPages(id);
+      const snapshot = await config.embeddedHub?.hub.getProjectPages(id);
       if (snapshot?.revision === revision) projects = Object.fromEntries(snapshot.pages.flat());
     } else if (config.hubUrl) {
       const key = JSON.stringify([source, currentHubStatsIdentity(config.hubMode), 'allTimeProjects', id, revision]);
@@ -8352,6 +8624,9 @@ app.whenReady().then(() => {
     if (notchController?.isRunning()) notchController.sync();
     void pushSystemUiThemeAfterChange();
   });
+  if (process.platform === 'darwin') {
+    systemPreferences.subscribeWorkspaceNotification?.('NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification', () => notchController?.isRunning() && notchController.sync());
+  }
   const widgetRuntime = macWidgetRuntimeSupport({
     platform: process.platform,
     osRelease: process.platform === 'darwin' ? os.release() : ''
@@ -8448,28 +8723,47 @@ app.whenReady().then(() => {
   // The dock alone is re-synced rather than pushing the settings: the renderer
   // already holds what it wrote back, and a push would re-render the form the
   // user is editing.
-  ipcMain.handle('subscriptions:adoptOrphans', async () => {
+  // Notify the other document window (Dashboard <-> Main widget) without
+  // pushing back to the sender, which already holds the saved snapshot and may
+  // still have an editor open.
+  function notifyPeerWindowOfSubscriptions(sender, payload) {
+    const targets = [mainWindow, dashboardWindow];
+    for (const win of targets) {
+      if (!win || win.isDestroyed() || win.webContents === sender) continue;
+      try { win.webContents.send('settings:push', payload); } catch (_) {}
+    }
+  }
+
+  ipcMain.handle('subscriptions:adoptOrphans', async (event) => {
     try {
       const next = await adoptOrphanedSubscriptions();
       syncDockSurfaces();
+      notifyPeerWindowOfSubscriptions(event.sender, next);
       return next;
     } catch (error) {
+      if (error?.refreshed) notifyPeerWindowOfSubscriptions(event.sender, settingsForRenderer());
       throw new Error(subscriptionWriteFailureCode(error), { cause: error });
     }
   });
 
-  ipcMain.handle('subscriptions:discardOrphans', () => {
+  ipcMain.handle('subscriptions:discardOrphans', (event) => {
     const next = discardOrphanedSubscriptions();
     syncDockSurfaces();
+    notifyPeerWindowOfSubscriptions(event.sender, next);
     return next;
   });
 
-  ipcMain.handle('subscriptions:save', async (_event, subscriptions, base) => {
+  ipcMain.handle('subscriptions:save', async (event, subscriptions, base) => {
     try {
       const next = await saveSubscriptions(subscriptions, base);
       syncDockSurfaces();
+      notifyPeerWindowOfSubscriptions(event.sender, next);
       return next;
     } catch (error) {
+      // A 409 conflict caches the Hub's newer list before throwing; push it to
+      // the peer window too, because later stats frames carrying that version
+      // will match the main-process cache and skip another refresh.
+      if (error?.refreshed) notifyPeerWindowOfSubscriptions(event.sender, settingsForRenderer());
       // The renderer has to tell "another device won" apart from "the hub is
       // down": one means re-read and redo, the other means try again later. Only
       // the message survives the IPC boundary, so the code goes in it.
@@ -8674,6 +8968,7 @@ app.whenReady().then(() => {
     delete normalizedPatch.antigravityLocalLimitsEnabled;
     // Only Cursor's explicit account lifecycle can assign manual ownership.
     delete normalizedPatch.cursorManualAccountIds;
+    delete normalizedPatch.antigravityLocalAccount;
     delete normalizedPatch.windowMaximized;
     delete normalizedPatch.workbuddyEndpoint;
     delete normalizedPatch.workbuddyLocalAppEnabled;
@@ -8745,17 +9040,22 @@ app.whenReady().then(() => {
     if (patch.dashboardBackdrop !== undefined) normalizedPatch.dashboardBackdrop = normalizeDashboardBackdrop(patch.dashboardBackdrop);
     if (patch.dashboardStageView !== undefined) normalizedPatch.dashboardStageView = normalizeDashboardStageView(patch.dashboardStageView);
     if (patch.dashboardFlowMode !== undefined) normalizedPatch.dashboardFlowMode = normalizeDashboardFlowMode(patch.dashboardFlowMode);
+    if (patch.dashboardRibbonMode !== undefined) normalizedPatch.dashboardRibbonMode = normalizeDashboardRibbonMode(patch.dashboardRibbonMode);
     if (patch.dashboardQuotaProviderOrder !== undefined) {
       normalizedPatch.dashboardQuotaProviderOrder = require('./plugins/limits').desktopProviderPreference(
         patch.dashboardQuotaProviderOrder ?? '', parseLimitProviders
       );
     }
     if (patch.dashboardVisiblePeriods !== undefined) normalizedPatch.dashboardVisiblePeriods = normalizeDashboardPeriods(patch.dashboardVisiblePeriods);
-    for (const key of ['dashboardFollowPeriodTabs', 'dashboardShowVelocity', 'dashboardShowQuotas', 'dashboardHighlightLowLimits']) {
+    for (const key of ['dashboardFollowPeriodTabs', 'dashboardShowVelocity', 'dashboardShowQuotas', 'dashboardShowFlowTooltips', 'dashboardHighlightLowLimits']) {
       if (patch[key] !== undefined) normalizedPatch[key] = parseBoolean(patch[key], settings[key]);
     }
     if (patch.homeActiveDaysWindow !== undefined) normalizedPatch.homeActiveDaysWindow = normalizeHomeActiveDaysWindow(patch.homeActiveDaysWindow, settings.homeActiveDaysWindow);
     if (patch.sessionContextMetric !== undefined) normalizedPatch.sessionContextMetric = normalizeSessionContextMetric(patch.sessionContextMetric, settings.sessionContextMetric);
+    // The history card writes its own window choice per provider; anything else
+    // saved here keeps the stored value rather than clearing it.
+    if (patch.limitsHistoryWindows !== undefined) normalizedPatch.limitsHistoryWindows = normalizeLimitsHistoryWindows(patch.limitsHistoryWindows);
+    const edgeDockAllDisplays = parseBoolean(patch.edgeDockAllDisplays ?? settings.edgeDockAllDisplays, false);
     settings = normalizeWindowBehaviorSettings({
       ...settings,
       ...normalizedPatch,
@@ -8830,10 +9130,14 @@ app.whenReady().then(() => {
       notchCustomLayout: normalizeTrayLayout(patch.notchCustomLayout ?? settings.notchCustomLayout),
       notchDisplayId: normalizeEdgeDockDisplayId(patch.notchDisplayId ?? settings.notchDisplayId),
       edgeDockEnabled: parseBoolean(patch.edgeDockEnabled ?? settings.edgeDockEnabled, false),
+      edgeDockAllDisplays,
       edgeDockRefreshEnabled: parseBoolean(patch.edgeDockRefreshEnabled ?? settings.edgeDockRefreshEnabled, false),
       edgeDockRunningIndicatorEnabled: parseBoolean(patch.edgeDockRunningIndicatorEnabled ?? settings.edgeDockRunningIndicatorEnabled, true),
-      edgeDockSide: normalizeEdgeDockSide(patch.edgeDockSide ?? settings.edgeDockSide),
-      edgeDockFloatingX: patch.edgeDockSide !== undefined ? null : normalizeEdgeDockFloatingX(settings.edgeDockFloatingX),
+      edgeDockSide: normalizeEdgeDockSide((edgeDockAllDisplays ? undefined : patch.edgeDockSide) ?? settings.edgeDockSide),
+      edgeDockAllDisplaysSide: edgeDockAllDisplays && patch.edgeDockSide != null
+        ? normalizeEdgeDockSide(patch.edgeDockSide) : settings.edgeDockAllDisplaysSide,
+      edgeDockDisplayPlacements: settings.edgeDockDisplayPlacements,
+      edgeDockFloatingX: patch.edgeDockSide !== undefined && !edgeDockAllDisplays ? null : normalizeEdgeDockFloatingX(settings.edgeDockFloatingX),
       edgeDockOffset: normalizeEdgeDockOffset(patch.edgeDockOffset ?? settings.edgeDockOffset),
       edgeDockDisplayId: normalizeEdgeDockDisplayId(patch.edgeDockDisplayId ?? settings.edgeDockDisplayId),
       edgeDockMode: normalizeEdgeDockMode(patch.edgeDockMode ?? settings.edgeDockMode),
@@ -9224,6 +9528,9 @@ app.whenReady().then(() => {
         continue;
       }
       if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png')) continue;
+      const template = shouldUseTemplateTrayIcon(id, process.platform, settings?.showTrayProviderBadge);
+      const previous = trayIconSources.get(providerTrayIcons[id]);
+      if (process.platform === 'darwin' && previous?.dataUrl === dataUrl && previous.template === template) continue;
       const img = nativeImage.createFromDataURL(dataUrl);
       if (img.isEmpty()) continue;
       // Resize by height only; aspect ratio is preserved, so wide bar-style
@@ -9237,7 +9544,8 @@ app.whenReady().then(() => {
         platform: process.platform,
         scaleFactor: screen.getPrimaryDisplay().scaleFactor
       });
-      if (shouldUseTemplateTrayIcon(id, process.platform, settings?.showTrayProviderBadge)) sized.setTemplateImage(true);
+      if (template) sized.setTemplateImage(true);
+      if (process.platform === 'darwin') trayIconSources.set(sized, { dataUrl, template });
       providerTrayIcons[id] = sized;
     }
     updateTrayDisplay();
@@ -9257,17 +9565,32 @@ app.whenReady().then(() => {
     }
 
     const revision = statsPushRevision;
+    const generation = hubModeGeneration;
+    const manualRevision = manualStatsRevision;
+    const manual = options?.force === true && options?.feedback === true && options.forceHistory !== true;
     let cachedHubStats = false;
-    const fetched = await (options?.force === true && options?.feedback === true && options.forceHistory !== true
+    let cacheHubStats;
+    const fetched = await (manual
       ? refreshManualStats()
-      : fetchStats({ ...options, onStreamCacheHit: () => { cachedHubStats = true; } }));
+      : fetchStats({
+          ...options,
+          onStreamCacheHit: () => { cachedHubStats = true; },
+          deferHubCache: (commit) => { cacheHubStats = commit; }
+        }));
     // A push from the same source/generation supersedes its pending read. A
     // retried read after a Hub switch must adopt the new source instead.
     // Compare the source of the revision, not the latest local composition:
     // a local B publication must not relabel a revision advanced by Hub A.
     const sameSource = statsPushSource?.generation === hubModeGeneration
       && statsPushSource.identity === currentHubStatsIdentity();
-    const current = sameSource && statsPushRevision !== revision && latestStats ? latestStats : fetched;
+    let current = fetched;
+    if (sameSource && statsPushRevision !== revision && latestStats) current = latestStats;
+    else if (!manual && generation === hubModeGeneration && manualStatsRevision !== manualRevision) {
+      // A fallback overtaken by a manual read must not publish over it. Use
+      // the already published view, or the manual snapshot on a cold start.
+      if (latestStatsMatchCurrentSource()) current = latestStats;
+      else if (edgeDockHasCurrentManualStats()) current = edgeDockStats();
+    } else cacheHubStats?.();
     if (current !== latestStats) sendPush({ event: 'stats', data: { stats: current, reason: 'read' } }, { skipExport: true, cachedHubStats });
     const stats = latestStats || current;
     // The stream normally carries the stamp, but it is precisely when the stream
@@ -9348,7 +9671,8 @@ app.whenReady().then(() => {
     if (snapshotSource != null && snapshotSource !== hubModeGeneration) return null;
     return readSessionDetailForPlatform({
       client, sessionId, period, sessionCost, reasonixSessionRef,
-      customScanPaths: client === 'codex' ? { codex: settings?.customScanPaths?.codex } : undefined
+      customScanPaths: client === 'codex' || client === 'antigravity'
+        ? { [client]: settings?.customScanPaths?.[client] } : undefined
     }, {
       lookupModelPricing, getPricingRevision: () => pricingFingerprint({ pricingPath: customPricingPath() })
     });
@@ -9672,6 +9996,7 @@ app.whenReady().then(() => {
     if (process.platform === 'darwin') win.setBackgroundColor('#00000000');
     const bounds = dashboardWindowReady ? null : restoredDashboardBounds();
     dashboardWindowReady = true;
+    dashboardLiveRatesSent = null;
     showDashboardWindow(win, bounds);
   });
   ipcMain.on('dashboard:openAppSettings', (event) => {

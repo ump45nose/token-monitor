@@ -70,7 +70,8 @@ function fixture() {
     codexAccountsForRenderer: () => [],
     codexPresentationPendingAccountId: '',
     codexPresentationActiveAccountId: '',
-    edgeDockRateHistory: require('../../src/electron/renderer/tokenRatePresentation').createLiveTokenRateHistory(), edgeDockLiveRateSample: () => null,
+    desktopLiveRate: { sample: null, history: [] },
+    updateDesktopLiveRate() {},
     statsHistoryRevision: (stats) => stats?.historyRevision,
     injectLocalDeviceStatus: (stats) => stats,
     getAccountPresentationSync: () => ({ notifyStats() {}, refresh: async () => {} }),
@@ -155,6 +156,25 @@ test('runtime or mode replacement does not join an obsolete refresh', async () =
   nextUsage.resolve(true);
   await next;
   limits.resolve();
+});
+
+test('a pending Host read follows the new source after mode reconciliation', async () => {
+  const { context } = fixture();
+  const reply = deferred();
+  const switching = deferred();
+  context.mode = 'sync';
+  context.settings.hubMode = 'host';
+  context.embeddedHub = { hub: { getStats: () => reply.promise } };
+  context.hubModeRequestIsCurrent = (generation, mode) =>
+    generation === context.hubModeGeneration && mode === context.settings.hubMode;
+  const read = context.fetchStats();
+  context.hubModeGeneration++;
+  context.settings.hubMode = 'local';
+  context.modeQueue = switching.promise.then(() => { context.mode = 'local'; });
+  reply.resolve({ updatedAt: 'stale host' });
+  await new Promise(resolve => setImmediate(resolve));
+  switching.resolve();
+  assert.equal(await read, context.localStats);
 });
 
 test('Edge Dock refresh is available without local collection or limits', async () => {
@@ -465,7 +485,7 @@ test('forecast completion and session expiry re-project the manually refreshed d
 });
 
 test('App manual-button IPC uses the shared entry; other stats reads retain their options', () => {
-  assert.match(main, /options\?\.force === true && options\?\.feedback === true && options\.forceHistory !== true\s+\? refreshManualStats\(\)\s+: fetchStats\(\{ \.\.\.options, onStreamCacheHit:[\s\S]*?\}\s*\)/);
+  assert.match(main, /const manual = options\?\.force === true && options\?\.feedback === true && options\.forceHistory !== true;[\s\S]*?await \(manual\s+\? refreshManualStats\(\)\s+: fetchStats\(\{\s+\.\.\.options,\s+onStreamCacheHit:[\s\S]*?\}\s*\)/);
 });
 
 for (const first of ['App', 'native']) test(`${first} manual refresh starts one shared plugin refresh without waiting for quota`, async () => {
@@ -538,6 +558,36 @@ test('a concurrent cached IPC publication cannot suppress a fresh Hub response',
   assert.deepEqual(notifications, [[cached, true], [fresh, false]]);
 });
 
+for (const coldStart of [false, true]) test(`a pending Hub fallback cannot replace an accepted manual snapshot or cache (${coldStart ? 'cold start' : 'published'})`, async () => {
+  const { context, response, old } = clientFixture();
+  const manual = { updatedAt: 'manual' };
+  const reset = { updatedAt: 'reset' };
+  let cached, handler;
+  Object.assign(context, {
+    latestStats: coldStart ? null : old,
+    latestStatsMatchCurrentSource: () => Boolean(context.latestStats),
+    statsPushSource: null,
+    currentHubStatsCache: () => cached,
+    setLatestHubStatsCache: stats => { cached = stats; },
+    ipcMain: { handle: (_name, fn) => { handler = fn; } }
+  });
+  const start = main.indexOf("  ipcMain.handle('stats:get',");
+  vm.runInNewContext(main.slice(start, main.indexOf("  ipcMain.handle('devices:delete',", start)), context);
+  const pending = handler({}, {});
+  context.fetchFromHub = async () => ({ ok: true, json: async () => manual });
+  assert.equal((await context.refreshStatsFromEdgeDock()).ok, true);
+  assert.equal(context.dockStats, manual);
+  response.resolve({ updatedAt: 'stale' });
+  assert.equal(await pending, coldStart ? manual : old, 'a superseded fallback returns a current snapshot');
+  assert.equal(context.dockStats, manual, 'the late fallback does not reach the dock or rate observer');
+  assert.equal(cached, manual, 'the late response does not overwrite the newer Hub cache');
+
+  context.fetchFromHub = async () => ({ ok: true, json: async () => reset });
+  assert.equal(await handler({}, {}), reset, 'a read started after the manual refresh can publish a reset');
+  assert.equal(context.dockStats, reset);
+  assert.equal(cached, reset);
+});
+
 test('App-only Client refresh updates the dock and replaces its previous manual snapshot', async () => {
   const { context, response, old } = clientFixture();
   const fresh = { updatedAt: 'fresh' };
@@ -591,10 +641,12 @@ test('runtime replacement without a mode change invalidates the dock manual sour
 test('Settings gets completed local quotas before Host, iCloud, or cold Client stats', () => {
   const { accountStatus } = require('../../src/electron/renderer/limits/accountSlotsPanel');
   const accountIdentityApi = require('../../src/electron/renderer/accountIdentity');
+  const { projectDesktopPlanLabels, rendererStats } = require('../../src/electron/statsPublisher');
   const app = fs.readFileSync(require.resolve('../../src/electron/renderer/app.js'), 'utf8');
   const scope = { provider: 'antigravity', account: null };
   const reading = { provider: 'antigravity', status: 'ok' };
-  const result = { updatedAt: '2026-11-19T10:01:00.000Z', providers: [reading] };
+  const muse = { provider: 'muse', source: 'web', status: 'ok', planLabel: 'Muse Power' };
+  const result = { updatedAt: '2026-11-19T10:01:00.000Z', providers: [reading, muse] };
   const oldLimits = { updatedAt: result.updatedAt, providers: [] };
 
   for (const hubMode of ['host', 'icloud', 'client']) {
@@ -619,6 +671,7 @@ test('Settings gets completed local quotas before Host, iCloud, or cold Client s
     const microtasks = [];
     const mainContext = vm.createContext({
       settings: { deviceId: 'here', hubMode }, edgeDockController: null,
+      projectDesktopPlanLabels,
       mainWindow: { isDestroyed: () => false, webContents: { send(_channel, { probes, local }) {
         renderer.setLimitProbes(probes, local);
       } } },
@@ -631,9 +684,10 @@ test('Settings gets completed local quotas before Host, iCloud, or cold Client s
     microtasks.shift()();
     assert.deepEqual(trace, ['checking', 'connected'], hubMode);
     assert.deepEqual(renderer.localProviderStatuses('antigravity'), [reading], hubMode);
+    assert.equal(renderer.localProviderStatuses('muse')[0].planLabel, 'Power', hubMode);
     assert.equal(state.stats, previousStats, 'the usage/sync snapshot has not arrived');
 
-    state.stats = { devices: [{ deviceId: 'here', limits: { ...result, providers: [{ ...reading, stale: true }] } }] };
+    state.stats = rendererStats({ devices: [{ deviceId: 'here', limits: { ...result, providers: [{ ...reading, stale: true }, muse] } }] });
     assert.equal(renderer.localProviderStatuses('antigravity')[0].stale, true, 'return to published presentation once it catches up');
     mainContext.clearSettingsLimitState();
     state.stats = previousStats;
@@ -705,7 +759,10 @@ test('generic settings/account refresh waits for new limits without dispatching 
   assert.equal(await request, context.localStats);
 });
 
-for (const historyEnabled of [true, false]) test(`manual refresh reconciles older-only usage with History ${historyEnabled ? 'on' : 'off'}`, async () => {
+for (const historyEnabled of [true, false]) test(`manual refresh reconciles older-only usage with History ${historyEnabled ? 'on' : 'off'}`, async (t) => {
+  // Freeze the calendar (timers stay real): crossing local midnight between the
+  // startup scan and the manual refresh legitimately promotes it to a full scan.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date().setHours(12, 0, 0, 0) });
   const { startCollector, localTodayKey } = require('../../src/shared/collector');
   const { context } = fixture();
   const calls = [];

@@ -448,6 +448,7 @@
   function modelVendorFor(model) {
     const name = String(model || '').toLowerCase();
     if (/^(cursor-)?auto$/.test(name)) return 'cursor';
+    if (/(?:^\s*|[/])ernie(?:[-_.:\s][^/]*)?$/.test(name)) return 'ernie';
     if (/claude|anthropic|sonnet|opus|haiku/.test(name)) return 'claude';
     if (/gpt|openai|codex|^o[134](?:-|$)|o[134]-(mini|pro|preview)|chatgpt/.test(name)) return 'codex';
     if (/gemini|gemma|google/.test(name)) return 'gemini';
@@ -604,10 +605,11 @@
       const top = segs.length - 1;
       const drawn = segs.map((s, i) => {
         const h = Math.max(0, s.height);
+        const segmentClass = o.highlightKey != null && s.key !== o.highlightKey ? 'bar-seg is-dimmed' : 'bar-seg';
         if (i === top && h > 0) {
-          return `<path d="${topRoundedPath(s.x, s.y, s.width, h, o.radius)}" fill="${o.colorFor(s.key)}" class="bar-seg"></path>`;
+          return `<path d="${topRoundedPath(s.x, s.y, s.width, h, o.radius)}" fill="${o.colorFor(s.key)}" class="${segmentClass}"></path>`;
         }
-        return `<rect x="${svgRound(s.x)}" y="${svgRound(s.y)}" width="${svgRound(s.width)}" height="${svgRound(h)}" fill="${o.colorFor(s.key)}" class="bar-seg"></rect>`;
+        return `<rect x="${svgRound(s.x)}" y="${svgRound(s.y)}" width="${svgRound(s.width)}" height="${svgRound(h)}" fill="${o.colorFor(s.key)}" class="${segmentClass}"></rect>`;
       }).join('');
       const tip = o.titleOf(bar);
       const title = tip ? `<desc>${escapeXml(tip)}</desc>` : '';
@@ -742,7 +744,7 @@
     localDayKey, weekStartKey, dailyBarsChart, candleChart, computeHeatmapIntensities, contribHeatmap, rollingYearHeatmap, statsCards, sparklinePreview,
     areaLineChart, areaLineSvg,
     selectPreviewSeries, patchTodayBar, sparklineSvg,
-    applyVendorColors, modelColors, clientColors, fallbackModelColors, modelVendorFor, modelColor, clampDaily, dailyWindow,
+    applyVendorColors, modelColors, clientColors, fallbackModelColors, modelVendorFor, modelColor, clampDaily, dailyWindow, foldClientMap,
     barsChartSvg, candleChartSvg, heatmapSvg, statsCardsHtml, statCardColumnWidths
   };
 });
