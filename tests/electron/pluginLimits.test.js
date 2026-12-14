@@ -144,3 +144,75 @@ test('desktop and main quota owners share one lane and release independently', a
   service.demand(false, 'desktop.native');
   assert.equal(service.catalog()[0].sampling, false);
 });
+test('plugin limits sync across devices via shared limits core and prefer fresher readings', () => {
+  const { aggregateLimits, syncLimits } = require('../../src/shared/limits/core');
+  const { mergePluginLimitsForSync, projectPluginLimits } = require('../../src/electron/plugins/limitsPresentation');
+  const id = 'plugin:vincent-extras:claude-desktop-local';
+  const moduleMeta = { id, label: 'Claude Desktop (Local)', presentation: { icon: { native: 'claude' } }, identityIcon: null };
+
+  const macProSummary = mergePluginLimitsForSync(
+    { deviceId: 'macpro', limits: { updatedAt: '2026-12-13T07:10:00.000Z', providers: [] } },
+    {
+      modules: [moduleMeta],
+      providers: [{
+        provider: id,
+        status: 'ok',
+        updatedAt: '2026-12-13T07:08:57.000Z',
+        windows: [{ kind: 'weekly', usedPercent: 100, windowMinutes: 10080 }]
+      }]
+    }
+  );
+  const macAirSummary = mergePluginLimitsForSync(
+    { deviceId: 'macair', limits: { updatedAt: '2026-12-14T02:00:00.000Z', providers: [] } },
+    {
+      modules: [moduleMeta],
+      providers: [{
+        provider: id,
+        status: 'ok',
+        updatedAt: '2026-10-31T00:01:02.000Z',
+        notes: [{ label: 'Stale', value: 'Open Claude tray' }],
+        windows: [{ kind: 'weekly', usedPercent: 0, windowMinutes: 10080 }]
+      }]
+    }
+  );
+
+  const hubAggregated = aggregateLimits([
+    { deviceId: 'macpro', limits: syncLimits(macProSummary.limits) },
+    { deviceId: 'macair', limits: syncLimits(macAirSummary.limits) }
+  ], 0, Date.parse('2026-12-14T02:30:00.000Z'));
+
+  const hubRow = hubAggregated.providers.find(row => row.provider === id);
+  assert.ok(hubRow, 'Hub aggregate keeps plugin limit provider');
+  assert.equal(hubRow.updatedAt, '2026-12-13T07:08:57.000Z');
+  assert.equal(hubRow.windows[0].usedPercent, 100);
+
+  // MacAir projects Hub stats over its stale local plugin reading and picks MacPro's fresher data.
+  const projectedOnAir = projectPluginLimits(
+    { limits: hubAggregated },
+    {
+      modules: [moduleMeta],
+      providers: macAirSummary.limits.providers
+    }
+  );
+  const airRow = projectedOnAir.limits.providers.find(row => row.provider === id);
+  assert.equal(airRow.updatedAt, '2026-12-13T07:08:57.000Z');
+  assert.equal(airRow.windows[0].usedPercent, 100);
+  assert.equal(airRow.pluginQuota.label, 'Claude Desktop (Local)');
+
+  // When local is at least as fresh as Hub, local desktop-only notes are preserved.
+  const projectedOnPro = projectPluginLimits(
+    { limits: hubAggregated },
+    {
+      modules: [moduleMeta],
+      providers: [{
+        provider: id,
+        status: 'ok',
+        updatedAt: '2026-12-13T07:08:57.000Z',
+        notes: [{ label: 'Stale 18h', value: 'Open Claude tray' }],
+        windows: [{ kind: 'weekly', usedPercent: 100, windowMinutes: 10080 }]
+      }]
+    }
+  );
+  const proRow = projectedOnPro.limits.providers.find(row => row.provider === id);
+  assert.equal(proRow.notes?.[0]?.label, 'Stale 18h');
+});

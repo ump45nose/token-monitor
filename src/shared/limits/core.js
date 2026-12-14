@@ -2,7 +2,7 @@
 
 const { normalizeLimitProductId } = require('./products');
 const { staleAfterMsForSyncUpload } = require('../syncUploadInterval');
-const { LIMIT_PROVIDER_CATALOG, LIMIT_PROVIDER_IDS, VALID_LIMIT_WINDOW_METRICS, supportsManualPlanLabel } = require('./providers');
+const { LIMIT_PROVIDER_CATALOG, LIMIT_PROVIDER_IDS, VALID_LIMIT_WINDOW_METRICS, isPluginLimitModuleId, supportsManualPlanLabel } = require('./providers');
 const { providerPolicies } = require('./providerPolicies');
 const { mergeCodexTransientWindows } = require('../providers/codex/corePolicy').createRetentionPolicy({ normalizeLimitsSummary, timestampMs });
 const { openCodeWindowKey, groupOpenCodeCandidates, mergeOpenCodeProviderComponents } = require('../providers/opencode/corePolicy').createComponentPolicy({
@@ -41,7 +41,7 @@ function clamp(value, min, max) {
 
 function normalizeProviderId(value) {
   const raw = String(value || '').trim().toLowerCase();
-  if (!VALID_PROVIDERS.has(raw)) return null;
+  if (!VALID_PROVIDERS.has(raw) && !isPluginLimitModuleId(raw)) return null;
   return raw;
 }
 
