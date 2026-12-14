@@ -4531,13 +4531,13 @@ function startSyncCollector() {
       if (typeof lastSyncedPluginLimitsKey !== 'undefined' && typeof pluginLimitsFingerprint === 'function') {
         lastSyncedPluginLimitsKey = pluginLimitsFingerprint(pluginSnapshot);
       }
-      const baseSummary = {
+      const visibleSummary = {
         ...summary,
         syncUploadIntervalMs: syncUploadIntervalMs()
       };
-      const visibleSummary = pluginSnapshot?.providers?.length
-        ? require('./plugins/limitsPresentation').mergePluginLimitsForSync(baseSummary, pluginSnapshot)
-        : baseSummary;
+      if (pluginSnapshot?.providers?.length) {
+        Object.assign(visibleSummary, require('./plugins/limitsPresentation').mergePluginLimitsForSync(visibleSummary, pluginSnapshot));
+      }
       lastCollectedDevice = { ...visibleSummary, receivedAt: new Date().toISOString() };
       requestSyncDisplayStats({
         reason: 'local',
