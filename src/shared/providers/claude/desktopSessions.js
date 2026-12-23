@@ -19,8 +19,7 @@
 //      (`local-agent-mode-sessions/**/.claude/projects/**/<id>.jsonl`).
 // `claude-desktop-3p` and anything under a `Claude-3p` root is the
 // third-party-inference build (Bedrock/Vertex/gateway). It is classified as
-// 'desktop-3p' so callers can tell it apart; the collector leaves it under
-// `claude` because it is not billed against the claude.ai subscription.
+// 'desktop-3p' so attribution can separate it from the official subscription.
 //
 // Read-only and local: node:fs only, bounded reads and walks, no network, no
 // credential files, no subprocess. The index caches directory listings and
@@ -274,6 +273,7 @@ function splitClaudeDesktopRows(json, index, { keepClaude = true } = {}) {
 module.exports = {
   DESKTOP,
   DESKTOP_3P,
+  boundedWalk,
   classifyEntrypoint,
   cliSessionIdFromRecord,
   createClaudeDesktopSessionIndex,

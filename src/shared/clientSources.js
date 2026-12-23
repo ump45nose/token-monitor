@@ -244,7 +244,7 @@ function clientSourceRoots(clientsCsv, options = {}) {
       }));
     }
   };
-  const claudeRoots = claudeSessionRoots({ homeDir: home });
+  const claudeRoots = claudeSessionRoots({ homeDir: home, env });
   const claudeScanRoots = [['claude-projects', claudeRoots.projects], ['claude-transcripts', claudeRoots.transcripts],
     ...simpleHostSourceRoots('claude', tokscaleHomeDir({ env, platform, homeDir: home }))
       .map(([id, dir]) => [id, dir, null, true])];
@@ -260,6 +260,7 @@ function clientSourceRoots(clientsCsv, options = {}) {
     .filter((root) => root.variant === '1p')
     .map((root) => ['claude-desktop-app', root.dir, null, true]),
   ...(enabled.has('claude') ? [] : claudeScanRoots));
+  add('claude-proxy', ...claudeScanRoots);
   const codexHome = nonBlankEnvPath('CODEX_HOME', path.join(home, '.codex'));
   add(
     'codex',
@@ -597,8 +598,10 @@ function clientSourceRoots(clientsCsv, options = {}) {
   add('fx', ...simpleHostSourceRoots('fx', home));
   const customScanPaths = normalizeCustomScanPaths(options.customScanPaths, { platform });
   for (const [client, dirs] of Object.entries(customScanPaths)) {
-    if (!enabled.has(client)) continue;
-    const roots = byClient[client] || (byClient[client] = []);
+    const owner = client === 'claude' && !enabled.has(client)
+      ? ['claude-proxy', 'claude-desktop'].find(id => enabled.has(id)) : client;
+    if (!enabled.has(owner)) continue;
+    const roots = byClient[owner] || (byClient[owner] = []);
     roots.push(...dirs.map((dir) => ({ id: 'custom-scan-path', dir, custom: true })));
   }
   return byClient;

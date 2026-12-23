@@ -535,7 +535,7 @@ function watchPolicyEntries(clientsCsv, options = {}) {
 
   // Claude's parser and source fingerprint also read same-stem agent metadata.
   // Tracking `claude-desktop` without `claude` moves those roots onto it.
-  for (const claudeClient of ['claude', 'claude-desktop']) {
+  for (const claudeClient of ['claude', 'claude-desktop', 'claude-proxy']) {
     bound(claudeClient, sourceRoots(claudeClient, 'claude-projects', 'claude-transcripts'),
       recursiveSourceFiles((name) => name.endsWith('.jsonl') || name.endsWith('.meta.json')));
   }
@@ -601,7 +601,7 @@ function watchPolicyEntries(clientsCsv, options = {}) {
   // Keep dynamic discovery ancestors, pruning dependency/VCS trees. Link
   // handling differs between discovery, scan roots and individual JSONL files.
   // IndexedDB roots and external blob trees are separate.
-  for (const claudeClient of ['claude', 'claude-desktop']) {
+  for (const claudeClient of ['claude', 'claude-desktop', 'claude-proxy']) {
     const desktopRoots = rootsByClient[claudeClient] || [];
     bound(claudeClient, desktopRoots.filter(({ id, dir }) => id === 'claude-desktop-transcripts' && dirExists(dir)).map(({ dir }) => dir),
       ignoreDesktopTranscriptPath);

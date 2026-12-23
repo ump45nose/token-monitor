@@ -310,7 +310,8 @@ test('the claude/claude-desktop identity split has its own generation', () => {
   const claudeSplit = CLIENT_IDENTITY_SPLITS.find(({ split }) => split === 'claude-desktop');
   const piSplit = CLIENT_IDENTITY_SPLITS.find(({ split }) => split === 'omp');
   assert.equal(claudeSplit.merged, 'claude');
-  assert.equal(CLIENT_IDENTITY_GENERATION, claudeSplit.generation);
+  assert.equal(claudeSplit.generation, 3);
+  assert.equal(CLIENT_IDENTITY_GENERATION, 4);
   assert.ok(claudeSplit.generation > piSplit.generation);
   const generationTwo = { clientIdentityGeneration: piSplit.generation };
   assert.equal(isPreSplitEntry(generationTwo, piSplit), false, 'written after the Pi split');
@@ -318,9 +319,9 @@ test('the claude/claude-desktop identity split has its own generation', () => {
   assert.equal(isPreSplitEntry({ clientIdentityGeneration: CLIENT_IDENTITY_GENERATION }, claudeSplit), false);
   assert.equal(splitClientIdFor('claude'), 'claude-desktop');
   const seeded = seedSplitClients('claude,codex', { applied: ['omp'] });
-  assert.equal(seeded.clients, 'claude,claude-desktop,codex');
-  assert.deepEqual(seeded.seeded, ['claude-desktop']);
-  assert.equal(seedSplitClients('claude,codex', { applied: ['omp', 'claude-desktop'] }).clients, 'claude,codex', 'seeded once');
+  assert.equal(seeded.clients, 'claude,claude-desktop,claude-proxy,codex');
+  assert.deepEqual(seeded.seeded, ['claude-desktop', 'claude-proxy']);
+  assert.equal(seedSplitClients('claude,codex', { applied: ['omp', 'claude-desktop', 'claude-proxy'] }).clients, 'claude,codex', 'seeded once');
 });
 
 test('disabling the Desktop split leaves tokscale rows under claude and changes the anchor fingerprint', () => {
@@ -346,12 +347,12 @@ test('disabling the Desktop split leaves tokscale rows under claude and changes 
 
 test('seedSplitClients skips claude-desktop while the split is disabled', () => {
   const off = seedSplitClients('claude,codex', { applied: ['omp'], claudeDesktopSplitEnabled: false });
-  assert.equal(off.clients, 'claude,codex');
-  assert.deepEqual(off.seeded, []);
+  assert.equal(off.clients, 'claude,claude-proxy,codex');
+  assert.deepEqual(off.seeded, ['claude-proxy']);
   assert.ok(!off.evaluated.includes('claude-desktop'));
   const on = seedSplitClients('claude,codex', { applied: ['omp'], claudeDesktopSplitEnabled: true });
-  assert.equal(on.clients, 'claude,claude-desktop,codex');
-  assert.deepEqual(on.seeded, ['claude-desktop']);
+  assert.equal(on.clients, 'claude,claude-desktop,claude-proxy,codex');
+  assert.deepEqual(on.seeded, ['claude-desktop', 'claude-proxy']);
 });
 
 test('session archives fold archived claude-desktop rows onto claude when the split is disabled', () => {
