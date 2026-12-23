@@ -40,6 +40,43 @@ function stripTokenComponents(value) {
   return rest;
 }
 
+function stripPairComponents(row) {
+  if (!row?.perClientModels) return row;
+  const stripBuckets = buckets => Object.fromEntries(Object.entries(buckets || {})
+    .map(([key, value]) => [key, stripTokenComponents(value)]));
+  return {
+    ...row,
+    perClientModels: Object.fromEntries(Object.entries(row.perClientModels)
+      .map(([client, models]) => [client, stripBuckets(models)]))
+  };
+}
+
+function stripDayComponents(row) {
+  const stripBuckets = buckets => Object.fromEntries(Object.entries(buckets || {})
+    .map(([key, value]) => [key, stripTokenComponents(value)]));
+  const stripped = stripTokenComponents(row);
+  stripped.perClient = stripBuckets(row?.perClient);
+  stripped.perModel = stripBuckets(row?.perModel);
+  return stripPairComponents(stripped);
+}
+
+// Some legacy summaries disagree across axes. No pair breakdown can
+// preserve both, so upload that day with the usual unknown-component shape.
+function conflictingMargins(row) {
+  if (!row.perClientModels || !row.perClient || !row.perModel) return false;
+  const clients = Object.values(row.perClient);
+  const models = Object.values(row.perModel);
+  const pairs = Object.values(row.perClientModels).flatMap(group => Object.values(group || {}));
+  return ['cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'unclassifiedTokens'].some(key => {
+    const sum = (total, entry) => total + (entry[key] ?? 0);
+    const dayValue = row[key] ?? 0;
+    const clientTotal = clients.reduce(sum, 0);
+    const modelTotal = models.reduce(sum, 0);
+    const pairTotal = pairs.reduce(sum, 0);
+    return dayValue !== clientTotal || dayValue !== modelTotal || dayValue !== pairTotal;
+  });
+}
+
 function historyForSync(history, periodWindows) {
   if (!history || typeof history !== 'object' || !Array.isArray(history.daily)) return history;
   const latestDailyKey = history.daily.reduce((latest, row) => {
@@ -53,13 +90,8 @@ function historyForSync(history, periodWindows) {
     ...history,
     daily: history.daily.map((row) => {
       const date = String(row?.date || '').slice(0, 10);
-      if (date >= componentStart && date <= todayKey) return row;
-      const stripped = stripTokenComponents(row);
-      stripped.perClient = Object.fromEntries(Object.entries(row?.perClient || {})
-        .map(([key, value]) => [key, stripTokenComponents(value)]));
-      stripped.perModel = Object.fromEntries(Object.entries(row?.perModel || {})
-        .map(([key, value]) => [key, stripTokenComponents(value)]));
-      return stripped;
+      if (date >= componentStart && date <= todayKey && !conflictingMargins(row)) return row;
+      return stripDayComponents(row);
     })
   };
 }
@@ -205,6 +237,7 @@ function buildSyncPayload(summary, {
   omitDailyTotals = false,
   omitAllTimeProjects = false,
   omitHistoryTokenComponents = false,
+  omitClientModels = false,
   omitHistoricalModelThroughput = false,
   omitModelThroughput = false,
   syncSessionTitles = false,
@@ -235,6 +268,13 @@ function buildSyncPayload(summary, {
     payload.history = historyForUpload(summary);
     if (omitHistoryTokenComponents) {
       payload.history = historyWithoutBreakdownComponents(payload.history);
+    }
+    if (Array.isArray(payload.history?.daily)) {
+      if (omitClientModels) {
+        payload.history = { ...payload.history, daily: payload.history.daily.map(({ perClientModels: _pairs, ...day }) => day) };
+      } else if (omitHistoryTokenComponents) {
+        payload.history = { ...payload.history, daily: payload.history.daily.map(stripPairComponents) };
+      }
     }
   }
   // Native session/project views are local-only presentation state and are
@@ -318,6 +358,12 @@ function serializeSyncPayload(summary, options = {}) {
     return { payload, body, bytes: body ? Buffer.byteLength(body, 'utf8') : 0 };
   }
   let body = JSON.stringify(payload);
+  // Drop optional pair detail as a unit before displacing existing history.
+  if (Buffer.byteLength(body, 'utf8') > maxBytes && payload.history?.daily?.some(row => row.perClientModels)) {
+    buildOptions.omitClientModels = true;
+    payload = buildSyncPayload(summary, buildOptions);
+    body = JSON.stringify(payload);
+  }
   if (Buffer.byteLength(body, 'utf8') > maxBytes && Array.isArray(payload.history?.dailyTotals)) {
     // The additive calendar must not evict detail that fit before it existed.
     // Keep this option across later rebuilds if legacy reductions are also needed.
