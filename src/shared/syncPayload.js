@@ -40,17 +40,24 @@ function stripTokenComponents(value) {
   return rest;
 }
 
+function stripPairComponents(row) {
+  if (!row?.perClientModels) return row;
+  const stripBuckets = buckets => Object.fromEntries(Object.entries(buckets || {})
+    .map(([key, value]) => [key, stripTokenComponents(value)]));
+  return {
+    ...row,
+    perClientModels: Object.fromEntries(Object.entries(row.perClientModels)
+      .map(([client, models]) => [client, stripBuckets(models)]))
+  };
+}
+
 function stripDayComponents(row) {
   const stripBuckets = buckets => Object.fromEntries(Object.entries(buckets || {})
     .map(([key, value]) => [key, stripTokenComponents(value)]));
   const stripped = stripTokenComponents(row);
   stripped.perClient = stripBuckets(row?.perClient);
   stripped.perModel = stripBuckets(row?.perModel);
-  if (row?.perClientModels) {
-    stripped.perClientModels = Object.fromEntries(Object.entries(row.perClientModels)
-      .map(([client, models]) => [client, stripBuckets(models)]));
-  }
-  return stripped;
+  return stripPairComponents(stripped);
 }
 
 // Some legacy summaries disagree across axes. No pair breakdown can
@@ -93,7 +100,14 @@ function historyWithoutTokenComponents(history) {
   if (!history || typeof history !== 'object' || !Array.isArray(history.daily)) return history;
   return {
     ...history,
-    daily: history.daily.map(stripDayComponents)
+    daily: history.daily.map((row) => {
+      const stripped = stripTokenComponents(row);
+      stripped.perClient = Object.fromEntries(Object.entries(row?.perClient || {})
+        .map(([key, value]) => [key, stripTokenComponents(value)]));
+      stripped.perModel = Object.fromEntries(Object.entries(row?.perModel || {})
+        .map(([key, value]) => [key, stripTokenComponents(value)]));
+      return stripped;
+    })
   };
 }
 
@@ -250,11 +264,15 @@ function buildSyncPayload(summary, {
   }
   if (!omitHistory && summary.history && typeof summary.history === 'object') {
     payload.history = historyForUpload(summary);
-    if (omitClientModels && Array.isArray(payload.history.daily)) {
-      payload.history = { ...payload.history, daily: payload.history.daily.map(({ perClientModels: _pairs, ...day }) => day) };
-    }
     if (omitHistoryTokenComponents) {
       payload.history = historyWithoutTokenComponents(payload.history);
+    }
+    if (Array.isArray(payload.history?.daily)) {
+      if (omitClientModels) {
+        payload.history = { ...payload.history, daily: payload.history.daily.map(({ perClientModels: _pairs, ...day }) => day) };
+      } else if (omitHistoryTokenComponents) {
+        payload.history = { ...payload.history, daily: payload.history.daily.map(stripPairComponents) };
+      }
     }
   }
   // Native session/project views are local-only presentation state and are
