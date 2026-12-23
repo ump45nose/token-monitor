@@ -1,5 +1,6 @@
 'use strict';
 
+const { hasClaudeRoute } = require('../providers/claude/modelRoutes');
 const { PERIODS, isPeriodExpired, normalizeClientName, normalizePeriod } = require('../usage');
 const { normalizeTokscaleModelNameForClient } = require('../history');
 const {
@@ -7,6 +8,7 @@ const {
 } = require('../clientIdentitySplits');
 const {
   archivedSessionInput,
+  excludeLiveClaudeRoutes,
   cloneJson,
   cloneSummaryWithSharedSessions,
   hasSummaryPeriod,
@@ -384,17 +386,9 @@ function shouldApplyPeriod(periodName, entry, getTodayKey, getMonthKey) {
 // genuinely Pi-only entry, and treating that as merged would subtract the live
 // split client from usage which never contained it.
 function mergedSnapshotFor(client, entry, options = {}) {
-  for (const splitDef of CLIENT_IDENTITY_SPLITS) {
-    if (client !== splitDef.merged) continue;
-    // A disabled Desktop split treats every `claude` snapshot as merged again,
-    // so live Desktop usage under `claude` is netted out of the archive.
-    if (splitDef.split === 'claude-desktop' && options.claudeDesktopSplitEnabled === false) {
-      return splitDef;
-    }
-    if (!isPreSplitEntry(entry, splitDef)) continue;
-    return splitDef;
-  }
-  return null;
+  const splits = CLIENT_IDENTITY_SPLITS.filter(def => def.merged === client
+    && (isPreSplitEntry(entry, def) || (def.split === 'claude-desktop' && options.claudeDesktopSplitEnabled === false)));
+  return splits.length ? { merged: client, splits: splits.map(def => def.split) } : null;
 }
 
 function normalizePeriodAggregates(period) {
@@ -425,6 +419,7 @@ function indexSessions(index, sessions) {
       index.sessionIdsByClient.set(client, ids);
     }
     ids.add(sessionId);
+    if (hasClaudeRoute(client, session.models)) index.claudeRouted.add(sessionId);
   }
   return index;
 }
@@ -432,12 +427,14 @@ function indexSessions(index, sessions) {
 // Only the pair's own sessions can overlap the snapshot; matching on bare
 // session ids across unrelated clients would erase usage the snapshot never held.
 function liveSessionIdsForPair(index, splitDef) {
-  const mergedIds = index.sessionIdsByClient.get(splitDef.merged);
-  if (splitDef.merged === splitDef.split) return mergedIds;
-  const splitIds = index.sessionIdsByClient.get(splitDef.split);
-  if (!mergedIds?.size) return splitIds;
-  if (!splitIds?.size) return mergedIds;
-  return new Set([...mergedIds, ...splitIds]);
+  const ids = new Set(index.sessionIdsByClient.get(splitDef.merged));
+  for (const client of splitDef.splits) {
+    for (const id of index.sessionIdsByClient.get(client) || []) ids.add(id);
+  }
+  if (splitDef.splits.includes('claude-proxy')) {
+    for (const id of index.claudeRouted) ids.add(id);
+  }
+  return ids;
 }
 
 // Drop the archived sessions the live scan is now reporting, and keep the rest.
@@ -461,12 +458,12 @@ function netOutLiveUsage(usage, livePeriod, splitDef, liveSessionIds) {
   // disappearing, and a figure that is too low is a smaller error than one that
   // counts the same tokens twice. Real captures carry session detail for every
   // period, so this path is a guard rather than the normal route.
-  if (archivedSessions.length === 0 || !liveSessionIds?.size) {
+  if (splitDef && (archivedSessions.length === 0 || !liveSessionIds?.size)) {
     let liveTokens = 0;
     let liveCost = 0;
     const models = { ...(usage?.models || {}) };
     const modelCosts = { ...(usage?.modelCosts || {}) };
-    for (const liveClientId of [splitDef.merged, splitDef.split]) {
+    for (const liveClientId of [splitDef.merged, ...splitDef.splits]) {
       liveTokens += Math.max(0, Math.round(numberValue(livePeriod?.clients?.[liveClientId])));
       liveCost += numberValue(livePeriod?.clientCosts?.[liveClientId]);
       // The model breakdown has to shrink with the totals or the summary would
@@ -501,26 +498,20 @@ function netOutLiveUsage(usage, livePeriod, splitDef, liveSessionIds) {
   let matchedSession = false;
   for (const [key, session] of archivedSessions) {
     const sessionId = sessionIdFromKey(key, session);
-    if (sessionId && liveSessionIds.has(sessionId)) {
-      matchedSession = true;
-      removedTokens += Math.max(0, Math.round(numberValue(session?.totalTokens)));
-      removedCost += numberValue(session?.costUsd);
-      // Removing the session but not its model rows would leave the breakdown
-      // counting usage the totals no longer do — the live scan adds the same
-      // models back under the split id.
-      for (const [model, tokens] of Object.entries(session?.models || {})) {
-        if (models[model] === undefined) continue;
-        models[model] = Math.max(0, Math.round(numberValue(models[model]) - numberValue(tokens)));
-        if (models[model] === 0) delete models[model];
+    const retained = sessionId && liveSessionIds?.has(sessionId)
+      ? null : excludeLiveClaudeRoutes(session, livePeriod.sessions);
+    if (retained) sessions[key] = retained;
+    if (retained === session) continue;
+    matchedSession = true;
+    removedTokens += numberValue(session.totalTokens) - numberValue(retained?.totalTokens);
+    removedCost += numberValue(session.costUsd) - numberValue(retained?.costUsd);
+    for (const [field, totals] of [['models', models], ['modelCosts', modelCosts]]) {
+      for (const [model, value] of Object.entries(session[field] || {})) {
+        if (totals[model] === undefined || Object.hasOwn(retained?.[field] || {}, model)) continue;
+        totals[model] = Math.max(0, numberValue(totals[model]) - numberValue(value));
+        if (totals[model] === 0) delete totals[model];
       }
-      for (const [model, cost] of Object.entries(session?.modelCosts || {})) {
-        if (modelCosts[model] === undefined) continue;
-        modelCosts[model] = Math.max(0, numberValue(modelCosts[model]) - numberValue(cost));
-        if (modelCosts[model] === 0) delete modelCosts[model];
-      }
-      continue;
     }
-    sessions[key] = session;
   }
   if (!matchedSession) return usage;
   return {
@@ -579,6 +570,7 @@ function applyArchivedClientUsage(summary, archive, options = {}) {
     if (!index) {
       index = indexSessions({
         rawClients: new Set(),
+        claudeRouted: new Set(),
         sessionIdsByClient: new Map(),
         normalizedClients: new Map()
       }, livePeriod.sessions);
@@ -616,9 +608,9 @@ function applyArchivedClientUsage(summary, archive, options = {}) {
       const hasUsageSessions = Object.keys(usage.sessions || {}).length > 0;
       const liveIndex = (splitDef || hasUsageSessions) ? liveSessionsFor(periodName, livePeriod) : null;
       const pair = splitDef
-        || (hasUsageSessions && liveIndex.rawClients.has(client) ? { merged: client, split: client } : null);
-      const effective = pair
-        ? netOutLiveUsage(usage, livePeriod, pair, liveSessionIdsForPair(liveIndex, pair))
+        || (hasUsageSessions && liveIndex.rawClients.has(client) ? { merged: client, splits: [] } : null);
+      const effective = pair || hasUsageSessions
+        ? netOutLiveUsage(usage, livePeriod, pair, pair && liveSessionIdsForPair(liveIndex, pair))
         : usage;
       if (!hasUsage(effective)) continue;
       addClientUsage(writePeriod(periodName), client, effective, shareSessions);

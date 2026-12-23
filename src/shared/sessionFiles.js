@@ -185,7 +185,7 @@ function resolveSessionFile(client, sessionId, home, options = {}) {
   const id = String(sessionId || '');
   if (!isSafeSessionId(id)) return '';
   // claude-desktop rows are Claude Code transcripts split out by session.
-  if (client === 'claude' || client === 'claude-desktop') {
+  if (client === 'claude' || client === 'claude-desktop' || client === 'claude-proxy') {
     const { projects, transcripts } = claudeSessionRoots({
       homeDir: home,
       env: options.env,

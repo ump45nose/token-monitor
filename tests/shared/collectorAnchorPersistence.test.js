@@ -50,7 +50,7 @@ test('configFingerprint normalizes clients and includes allTimeSince and project
   const b = configFingerprint('claude,codex', '2024-01-01');
   // whitespace-normalised to the same value
   assert.equal(a, b, 'whitespace should be normalized');
-  assert.match(a, /^claude,codex\|2024-01-01\|projects:on\|pricing:[0-9a-f]{64}$/);
+  assert.match(a, /^claude,codex\|2024-01-01\|projects:on\|claudeAttribution:4\|pricing:[0-9a-f]{64}$/);
 
   const c = configFingerprint('claude', '2024-01-01');
   assert.notEqual(a, c, 'different clients should differ');
@@ -80,7 +80,7 @@ test('configFingerprint handles undefined and empty clients', () => {
   assert.equal(b, `|2024-01-01|projects:on|pricing:${pricingFingerprint()}`, 'empty clients should produce same as undefined');
 
   const c = configFingerprint('claude', undefined);
-  assert.match(c, /\|undefined\|projects:on\|pricing:[0-9a-f]{64}$/, 'undefined allTimeSince produces string "undefined"');
+  assert.match(c, /\|undefined\|projects:on\|claudeAttribution:4\|pricing:[0-9a-f]{64}$/, 'undefined allTimeSince produces string "undefined"');
 });
 
 test('configFingerprint invalidates the anchor when a custom scan path changes', () => {

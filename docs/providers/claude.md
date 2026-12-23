@@ -1,6 +1,6 @@
 ---
 summary: "Claude provider notes: transcript metadata, turn boundaries, OAuth/Web/CLI quota sources, identity and transport."
-ids: [claude, claude-desktop]
+ids: [claude, claude-desktop, claude-proxy]
 read_when:
   - Changing Claude session roots, titles, turn state or live context parsing
   - Changing retained Claude Desktop discovery or transcript watch policies
@@ -59,15 +59,19 @@ Windows native mode still admits file links and observes link removal and suppor
 
 `claude-desktop` is a derived client (`derivedFrom: 'claude'` in `clientCatalog.js`). tokscale never emits it: the collector scans `claude` and, when the scan asked for `claude-desktop`, `src/shared/providers/claude/desktopSessions.js` moves the rows of Desktop-started sessions onto it — both `entries` and `sessions`, so `${client}:${sessionId}` metadata keeps pairing up. It answers the question a model name cannot: with several Claude channels (API keys, gateways, the subscription) the same models appear everywhere, while Desktop sessions are the ones billed against the claude.ai plan.
 
-`claudeDesktopSplitEnabled` (Settings → Collection → Claude Code / Claude Desktop, or `TOKEN_MONITOR_CLAUDE_DESKTOP_SPLIT`, default on) turns the split off to keep all sessions combined: Desktop transcripts stay under `claude`, archives fold `claude-desktop` back onto `claude` so toggling cannot double-count, and `claude-desktop` is not auto-seeded while the setting is off.
+`claudeDesktopSplitEnabled` (Settings → Collection → Claude Code / Claude Desktop, or `TOKEN_MONITOR_CLAUDE_DESKTOP_SPLIT`, default on) turns off the Desktop split independently of proxy attribution: Desktop transcripts stay under `claude`, archives fold `claude-desktop` back onto `claude` so toggling cannot double-count, and `claude-desktop` is not auto-seeded while the setting is off.
 
 A session is Desktop when any local signal says so: its transcript head records `"entrypoint":"claude-desktop"` (Code tab) or `"local-agent"` (Cowork); a Desktop `claude-code-sessions/**/local_*.json` record names it as `cliSessionId`; or its transcript lives under a Desktop root's `local-agent-mode-sessions/**/.claude/projects`. UserData roots are discovered read-only by `src/shared/providers/claude/desktopPaths.js` across macOS, Windows (Squirrel, MSIX and `Claude-Data`), Linux, `CLAUDE_USER_DATA_DIR`, and `TOKEN_MONITOR_CLAUDE_DESKTOP_DIR`. Reads are `node:fs` only and bounded (64 KiB transcript heads, 1 MiB records, capped walks); per-transcript answers and listings are cached across ticks.
 
-The third-party-inference build (`entrypoint: "claude-desktop-3p"`, the `Claude-3p` userData root) is classified separately and stays under `claude`: it is not billed against the claude.ai subscription, so the Desktop row remains a clean proxy for the official 5h/7d quota.
+## Claude Proxy and daily attribution
 
-Watch ticks that target either id rescan both, and a missing derived partition is not treated as a missing unioned partition. Tracking `claude-desktop` without `claude` drops the remaining Claude Code rows and moves the transcript watches onto the Desktop row. `CLIENT_IDENTITY_SPLITS` records the split at client-identity generation 3, so `claude` archive entries written before it net out live `claude-desktop` sessions instead of counting them twice, and existing `claude` selections gain `claude-desktop` once.
+Official Desktop sessions take precedence over model prefixes. Other sessions using a known tool prefix such as `kiro/` count under that tool when tracked, with the full model name preserved. Unknown prefixes, untracked destinations and the third-party Desktop build use `claude-proxy` when tracked. Unprefixed and `anthropic/` requests use the official Anthropic request ID format to distinguish Claude Code from proxy traffic. Missing or unreadable evidence defaults to Claude Code. This is a local attribution heuristic, independent of account credentials.
 
-Known limits: graph-based daily history has no session dimension and keeps Desktop usage under `claude` (the live day shows the split); WSL scans are not split; classification is per session, not per line; Cowork transcripts below MSIX or `-3p` roots are not scanned by tokscale.
+The collector folds subagents into their parent session and deduplicates streamed and mirrored usage by message ID and request ID together. Each local day counts a repeated turn once, including copies in forks. Split rows preserve scanner totals by component. Costs use offline model prices for input, output, cache reads and five-minute and one-hour writes, with relative weights when pricing is unavailable.
+
+Graphs lack session IDs. For unprefixed models, local transcripts covering less than 95% of a scanner row leave the unexplained remainder under Claude Code and cannot replace a previously observed split. A fresh distribution must also cover the retained total. Dates absent from the scan stay archived.
+
+Watch ticks refresh all tracked Claude siblings together. Routed usage stays in the Claude source partition so a native tool refresh cannot overwrite it. The Desktop and Proxy rows are seeded once for existing Claude users at identity generations 3 and 4 respectively. WSL scans remain separate.
 
 ## Live waiting status
 

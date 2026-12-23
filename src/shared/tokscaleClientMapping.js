@@ -26,6 +26,11 @@ const TOKSCALE_CLIENT_GROUPS = Object.freeze({
     scanIds: Object.freeze(['claude']),
     customScanIds: Object.freeze([])
   }),
+  'claude-proxy': Object.freeze({
+    aliases: Object.freeze([]),
+    scanIds: Object.freeze(['claude']),
+    customScanIds: Object.freeze([])
+  }),
   // Xiaomi MiMo Desktop and the MiMo Code CLI share one `mimocode` SQLite
   // store; tokscale re-stamps a row as `micode-desktop` when its
   // `session.version` starts with `desktop-`. Both surfaces are one Token

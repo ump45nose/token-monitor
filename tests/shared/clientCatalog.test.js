@@ -51,7 +51,7 @@ test('derived KNOWN_CLIENTS keeps the established id order', () => {
   assert.equal(KNOWN_CLIENTS, CLIENT_IDS.join(','));
   assert.equal(
     KNOWN_CLIENTS,
-    'claude,claude-desktop,codex,opencode,hermes,openclaw,cursor,antigravity,gemini,cline,amp,droid,kimi,qwen,grok,copilot,pi,omp,senpi,goose,zed,kilo,commandcode,mimo,muse,zcode,kiro,codebuddy,workbuddy,proma,catpaw,qoder,qodercn,reasonix,dsh,cherrystudio,lmstudio,unsloth,devin,fx,mcode,mistral,prime-agent,jcode,junie,opencodereview,magpie'
+    'claude,claude-desktop,claude-proxy,codex,opencode,hermes,openclaw,cursor,antigravity,gemini,cline,amp,droid,kimi,qwen,grok,copilot,pi,omp,senpi,goose,zed,kilo,commandcode,mimo,muse,zcode,kiro,codebuddy,workbuddy,proma,catpaw,qoder,qodercn,reasonix,dsh,cherrystudio,lmstudio,unsloth,devin,fx,mcode,mistral,prime-agent,jcode,junie,opencodereview,magpie'
   );
 });
 
@@ -59,13 +59,13 @@ test('derived DEFAULT_CLIENTS keeps the existing default-tracked CSV', () => {
   assert.equal(DEFAULT_CLIENTS, DEFAULT_CLIENT_IDS.join(','));
   assert.equal(
     DEFAULT_CLIENTS,
-    'claude,claude-desktop,codex,opencode,hermes,openclaw,cursor,antigravity,gemini,cline,amp,droid,kimi,qwen,grok,copilot,pi,omp,senpi,goose,zed,kilo,commandcode,mimo,muse,zcode,kiro,codebuddy,workbuddy,proma,qoder,qodercn,reasonix,dsh,cherrystudio,lmstudio,unsloth,devin,fx,mcode,mistral,prime-agent,jcode,junie,opencodereview'
+    'claude,claude-desktop,claude-proxy,codex,opencode,hermes,openclaw,cursor,antigravity,gemini,cline,amp,droid,kimi,qwen,grok,copilot,pi,omp,senpi,goose,zed,kilo,commandcode,mimo,muse,zcode,kiro,codebuddy,workbuddy,proma,qoder,qodercn,reasonix,dsh,cherrystudio,lmstudio,unsloth,devin,fx,mcode,mistral,prime-agent,jcode,junie,opencodereview'
   );
 });
 
 test('derived clients name a catalog parent and are not fork-only', () => {
   const { CLIENT_CATALOG, DERIVED_CLIENT_IDS, DERIVED_CLIENT_PARENTS } = require('../../src/shared/clientCatalog');
-  assert.deepEqual([...DERIVED_CLIENT_IDS], ['claude-desktop']);
+  assert.deepEqual([...DERIVED_CLIENT_IDS], ['claude-desktop', 'claude-proxy']);
   assert.equal(DERIVED_CLIENT_PARENTS['claude-desktop'], 'claude');
   for (const client of CLIENT_CATALOG.filter(({ derivedFrom }) => derivedFrom)) {
     assert.ok(CLIENT_IDS.includes(client.derivedFrom), `${client.id} parent`);

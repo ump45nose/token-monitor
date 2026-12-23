@@ -55,10 +55,11 @@
   const CLIENT_CATALOG = Object.freeze([
     { id: 'claude', label: 'Claude Code' },
     // Sessions Claude Desktop started (its Code tab and Cowork). Third-party
-    // inference builds (Claude-3p / `claude-desktop-3p`) stay under `claude`:
+    // inference builds are handled by Claude Proxy:
     // they are not billed against the claude.ai subscription, so keeping them
     // out keeps this row a clean proxy for the official 5h/7d quota.
     { id: 'claude-desktop', label: 'Claude Desktop', derivedFrom: 'claude' },
+    { id: 'claude-proxy', label: 'Claude Proxy', derivedFrom: 'claude' },
     { id: 'codex', label: 'Codex' },
     { id: 'opencode', label: 'OpenCode' },
     { id: 'hermes', label: 'Hermes Agent' },
