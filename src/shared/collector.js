@@ -847,6 +847,39 @@ function lookupModelPricing(modelId, commandTimeoutMs = 15000) {
   return spawnTokscaleJson(['--offline', 'pricing', id, '--json', '--no-spinner'], commandTimeoutMs);
 }
 
+// The synchronous router discovers actual multi-client rows after applying
+// tracking preferences. Resolve only their prices, before extracting totals.
+const claudePricingCaches = new WeakMap();
+async function withClaudePricing(options, route) {
+  if (options.modelPricing) return route(options);
+  const pending = new Map();
+  const result = route({
+    ...options,
+    deferClaudePricing(model, assign) {
+      if (!pending.has(model)) pending.set(model, []);
+      pending.get(model).push(assign);
+    }
+  });
+  if (!pending.size) return result;
+  const lookup = options.lookupModelPricing || lookupModelPricing;
+  const revision = options.pricingRevision ?? pricingFingerprint(options);
+  const cache = claudePricingCaches.get(lookup) || new Map();
+  claudePricingCaches.set(lookup, cache);
+  for (const [model, assignments] of pending) {
+    throwIfAborted(options.signal);
+    const key = JSON.stringify([revision, model]);
+    if (!cache.has(key)) {
+      if (cache.size >= 256) cache.delete(cache.keys().next().value);
+      cache.set(key, Promise.resolve().then(() => lookup(model, options.pricingTimeoutMs || 1500))
+        .catch(() => { cache.delete(key); return null; }));
+    }
+    const quote = await cache.get(key);
+    throwIfAborted(options.signal);
+    for (const assign of assignments) assign(quote);
+  }
+  return result;
+}
+
 // The collector's stamp and history.js's window/streak boundary have to be the same
 // calendar day or the aggregate re-keys what the collector wrote, so there is one
 // implementation rather than two formatters free to drift. Kept under the collector's
@@ -1200,7 +1233,8 @@ async function collectHistoryOnce(options) {
       throwIfAborted(options.signal);
       if (baseline && !Array.isArray(graphJson?.contributions)) throw new Error('Tokscale graph is missing contributions');
       const scopedGraph = scopeGraph(graphJson);
-      reconcileClaudeHistory = applyClaudeAttributionToGraph(scopedGraph, options.trackedClients || clients, { ...options, claudeHistoryEvidence });
+      reconcileClaudeHistory = await withClaudePricing(options, pricingOptions =>
+        applyClaudeAttributionToGraph(scopedGraph, options.trackedClients || clients, { ...pricingOptions, claudeHistoryEvidence }));
       rawGraphs.push(scopedGraph);
       liveGraph = parseGraphResult(scopedGraph);
       liveHistory = normalizeHistory(liveGraph, { capDays, todayKey });
@@ -1372,11 +1406,15 @@ async function collectUsageOnce(options) {
     onTerminationUnconfirmed: () => reportTerminationUnconfirmed('tokscale-scan')
   }));
   const scanTitleClears = new Set();
-  const finishScanJson = (json, period, includesCursor, cursorReport = cursorSnapshot?.[period], splitClients = null) => {
+  const finishScanJson = async (json, period, includesCursor, cursorReport = cursorSnapshot?.[period], splitClients = null) => {
     if (claudeAttributionIndex && splitClients?.includes('claude')) {
       const until = period.startsWith('d') ? period.slice(1) : periodWindows.today.key;
       const since = period === 'month' ? periodWindows.month.key + '-01' : period === 'allTime' ? allTimeSince : until;
-      applyClaudeAttribution(json, normalizedClients, { ...options, claudeAttributionIndex, sourcePartitions, since, until });
+      await withClaudePricing(options, pricingOptions => applyClaudeAttribution(json, normalizedClients, {
+        ...pricingOptions, claudeAttributionIndex, sourcePartitions,
+        since: isTokscaleWindowDay(since) ? since : undefined,
+        until: isTokscaleWindowDay(until) ? until : undefined
+      }));
     }
     applyTokscaleSessionMetadata(json, { resolveProjects: projectsEnabled });
     if (period === 'today') {
@@ -1431,9 +1469,9 @@ async function collectUsageOnce(options) {
     assertCollectionCalendar();
     assertWindowReports(reports, windows.slice(0, 3));
     const result = {
-      today: finishScanJson(reports.today, 'today', includesCursor, undefined, clientsCsv),
-      month: finishScanJson(reports.month, 'month', includesCursor, undefined, clientsCsv),
-      allTime: finishScanJson(reports.allTime, 'allTime', includesCursor, undefined, clientsCsv),
+      today: await finishScanJson(reports.today, 'today', includesCursor, undefined, clientsCsv),
+      month: await finishScanJson(reports.month, 'month', includesCursor, undefined, clientsCsv),
+      allTime: await finishScanJson(reports.allTime, 'allTime', includesCursor, undefined, clientsCsv),
       days: {},
       daysComplete: options.nativeRangesEnabled === true
     };
@@ -1448,7 +1486,7 @@ async function collectUsageOnce(options) {
         if (key >= dayKeyAddDays(todayKey, -NATIVE_RANGE_PAST_DAYS)) result.daysComplete = false;
         continue;
       }
-      result.days[key] = finishScanJson(reports[name], name, includesCursor, cursorDay, clientsCsv);
+      result.days[key] = await finishScanJson(reports[name], name, includesCursor, cursorDay, clientsCsv);
     }
     return result;
   };
@@ -2129,6 +2167,9 @@ async function collectUsageOnce(options) {
       dailyHistoryArchiveOptions: options.dailyHistoryArchiveOptions,
       dailyHistoryLiveDays,
       trackedClients: normalizedClients,
+      modelPricing: options.modelPricing,
+      lookupModelPricing: options.lookupModelPricing,
+      pricingTimeoutMs: options.pricingTimeoutMs,
       claudeAttributionIndex,
       customScanPaths: options.customScanPaths,
       claudeDesktopSplitEnabled: options.claudeDesktopSplitEnabled,

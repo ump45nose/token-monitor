@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizePeriod } = require('./usage');
+const { prefixTarget, PROXY, tools } = require('./providers/claude/modelRoutes');
 
 // Primitives shared by the two usage archives (`clientUsageArchive.js` and
 // `sessionUsageArchive.js`). They lived in both files in identical copies, which
@@ -29,6 +30,43 @@ function archivedSessionInput(session) {
   const value = key => Math.max(0, Math.round(numberValue(session?.[key])));
   return Math.min(value('inputTokens'), Math.max(0,
     value('totalTokens') - value('cacheReadTokens') - value('cacheWriteTokens') - value('outputTokens')));
+}
+
+// Changing tracking can move only the prefixed part of a session. The live
+// model replaces the archived observation even if its token count changed.
+function excludeLiveClaudeRoutes(session, liveSessions) {
+  const { client, sessionId, models } = session;
+  if (!sessionId || !models || !liveSessions || (client !== PROXY && !tools.has(client))) return session;
+  const names = Object.keys(models);
+  const removed = names.filter(model => {
+    const tool = prefixTarget(model);
+    if (!tool || !tools.has(tool)) return false;
+    const live = other => Object.hasOwn(liveSessions[`${other}:${sessionId}`]?.models || {}, model);
+    return client === PROXY ? live(tool) : client === tool && (live(PROXY) || live('claude'));
+  });
+  if (!removed.length) return session;
+  if (removed.length === names.length) return null;
+
+  const retained = { ...session, models: { ...models }, modelCosts: { ...session.modelCosts } };
+  if (session.modelTokenComponents) retained.modelTokenComponents = { ...session.modelTokenComponents };
+  for (const model of removed) {
+    retained.totalTokens -= models[model];
+    retained.costUsd = Math.max(0, retained.costUsd - numberValue(retained.modelCosts[model]));
+    delete retained.models[model];
+    delete retained.modelCosts[model];
+    if (retained.modelTokenComponents) delete retained.modelTokenComponents[model];
+  }
+  // Older mixed sessions may lack per-model components. Keep only observed
+  // components rather than assigning routed cache/output to the native tool.
+  const components = Object.values(retained.modelTokenComponents || {});
+  for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']) {
+    retained[key] = components.reduce((n, row) => n + row[key], 0);
+  }
+  for (const key of ['messageCount', 'timedDurationMs', 'timedOutputTokens', 'reasoningTokens', 'unpricedTokens']) {
+    if (session[key]) retained[key] = Math.round(session[key] * retained.totalTokens / session.totalTokens);
+  }
+  retained.timedOutputTokens = Math.min(retained.timedOutputTokens || 0, retained.outputTokens);
+  return retained;
 }
 
 function toDate(value) {
@@ -125,6 +163,7 @@ function hasSummaryPeriod(summary, periodName) {
 
 module.exports = {
   archivedSessionInput,
+  excludeLiveClaudeRoutes,
   cloneJson,
   cloneSummaryWithSharedSessions,
   hasSummaryPeriod,

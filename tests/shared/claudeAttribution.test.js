@@ -178,3 +178,169 @@ test('healing unmarked Claude history leaves merged Pi totals intact on later sc
   assert.equal(again.days[day].clientIdentityGeneration, 4);
   assert.deepEqual(Object.values(again.days[day].observations).map(r => r.tokens), [30, 50]);
 });
+
+test('pair identity survives streaming and mirrors, user turn sets the day and empty usage has no vote', t => {
+  const { options, write } = fixture(t);
+  const root = path.join(options.homeDir, '.claude/projects/other');
+  fs.mkdirSync(root);
+  const a = event('a', 2, { requestId: 'req_01a' });
+  write('s', a, event('a', 3, { requestId: 'req_01b' }), event('b', 4, { requestId: 'req_01b' }),
+    event('z', 9), { type: 'user', timestamp: '2026-12-22T15:59:54Z' },
+    event('midnight', 10, { timestamp: '2026-12-22T16:00:01Z' }));
+  fs.writeFileSync(path.join(root, 's.jsonl'), JSON.stringify(a));
+  write('fork', a);
+  write('empty', event('zero', 0));
+  const json = { entries: [entry('s', model, 18), entry('empty')] };
+  applyClaudeDesktopSplit(json, clients, { ...options, since: day });
+  assert.deepEqual(json.entries.map(r => [r.client, r.input]), [['claude', 9], ['claude-proxy', 9], ['claude', 10]]);
+  const daily = graph({ ...graphRow('claude', model, 18), messages: 4 });
+  applyClaudeAttributionToGraph(daily, clients, options);
+  assert.deepEqual(daily.contributions[0].clients.map(r => [r.client, r.tokens.input, r.messages]),
+    [['claude', 9, 3], ['claude-proxy', 9, 1]]);
+});
+
+test('subagents count once under their parent in scans and history, and inherit Desktop', t => {
+  const { write, options } = fixture(t);
+  const routed = event('c', 30);
+  routed.message.model = 'kiro/' + model;
+  for (const id of ['parent', 'desk']) {
+    fs.mkdirSync(path.join(options.homeDir, '.claude/projects/test', id, 'subagents'), { recursive: true });
+    write(id, event(id, 10, { requestId: 'req_01a', ...(id === 'desk' ? { entrypoint: 'claude-desktop' } : {}) }));
+    write(id + '/subagents/agent-' + id, event('b-' + id, 40), { ...routed, message: { ...routed.message, id: 'c-' + id } });
+    const json = { entries: [entry(id, model, 50), entry(id, 'kiro/' + model, 30)] };
+    applyClaudeDesktopSplit(json, clients, options);
+    const expected = [['claude', 10], ['claude-proxy', 40], ['kiro', 30]];
+    assert.deepEqual(json.entries.map(r => [r.client, r.input]), id === 'desk'
+      ? [['claude-desktop', 50], ['claude-desktop', 30]] : expected);
+    if (id === 'parent') {
+      const daily = graph(graphRow('claude', model, 50), graphRow('claude', 'kiro/' + model, 30));
+      applyClaudeAttributionToGraph(daily, clients, options);
+      assert.deepEqual(daily.contributions[0].clients.map(r => [r.client, r.tokens.input]), expected);
+    }
+  }
+});
+
+test('lost transcripts leave a Claude remainder and cannot overwrite healed day evidence', t => {
+  const { write, options } = fixture(t);
+  write('proxy', event('p', 5));
+  write('desk', event('d', 25, { entrypoint: 'claude-desktop' }));
+  const scan = () => {
+    const daily = graph(graphRow('claude', model, 30));
+    const claudeHistoryEvidence = new Set();
+    applyClaudeAttributionToGraph(daily, clients, { ...options, claudeHistoryEvidence });
+    return { daily, opts: { claudeHistoryEvidence, reconcileClaudeHistory: true } };
+  };
+  const old = scan();
+  assert.equal(old.opts.claudeHistoryEvidence.size, 1);
+  const known = captureDailyHistoryArchive({}, old.daily, old.opts);
+  fs.unlinkSync(path.join(options.homeDir, '.claude/projects/test/desk.jsonl'));
+  const { daily, opts } = scan();
+  assert.equal(opts.claudeHistoryEvidence.size, 0);
+  assert.deepEqual(daily.contributions[0].clients.map(r => [r.client, r.tokens.input]), [['claude-proxy', 5], ['claude', 25]]);
+  assert.deepEqual(captureDailyHistoryArchive(known, daily, opts).days[day], known.days[day]);
+});
+
+test('model rates distinguish cache lifetimes, and split counters conserve scanner totals', t => {
+  const { write, options } = fixture(t);
+  write('s', event('a', 0, { requestId: 'req_01a' }, { cache_read_input_tokens: 100, cache_creation_input_tokens: 4 }),
+    event('b', 1, {}, { output_tokens: 1, cache_creation_input_tokens: 5,
+      cache_creation: { ephemeral_5m_input_tokens: 1, ephemeral_1h_input_tokens: 4 } }));
+  const performance = { timedTokens: 111, timedDurationMs: 101, timedOutputTokens: 1, timedReasoningTokens: 1, sampleCount: 2 };
+  const json = { entries: [{ ...entry('s', model, 1), output: 1, cacheRead: 100, cacheWrite: 9,
+    cost: 25.25, unpricedTokens: 99, performance }] };
+  applyClaudeDesktopSplit(json, clients, { ...options, modelPricing: new Map([[model, rates]]) });
+  assert.deepEqual(json.entries.map(r => r.cost), [10, 15.25]);
+  assert.equal(json.entries.reduce((n, r) => n + r.unpricedTokens, 0), 99);
+  for (const [key, value] of Object.entries(performance)) {
+    assert.equal(json.entries.reduce((n, r) => n + r.performance[key], 0), value);
+  }
+  assert.equal(json.entries[1].performance.timedOutputTokens, 1);
+});
+
+const rates = { pricing: { inputCostPerToken: 1, outputCostPerToken: 5, cacheReadInputTokenCost: 0.05,
+  cacheCreationInputTokenCost: 1.25 }, allRates: { cache_creation_input_token_cost_above_1hr: 2 } };
+
+test('collector ignores malformed date bounds and prices only split models once per revision', async t => {
+  const { write, options } = fixture(t);
+  write('s', event('a', 0, { requestId: 'req_01a' }, { cache_read_input_tokens: 100 }), event('b', 5));
+  const calls = [];
+  const lookupModelPricing = async id => { calls.push(id); return rates; };
+  const scan = (allTimeSince, pricingRevision) => collectUsageOnce({
+    ...options, clients, deviceId: 'test', now: day + 'T04:00:00Z', limitsEnabled: false, allTimeSince,
+    pricingRevision, lookupModelPricing,
+    runTokscale: async () => ({ entries: [{ ...entry('s', model, 5), cacheRead: 100, cost: 10 }, entry('r', 'kiro/x')] })
+  });
+  for (const bound of ['invalid', 99999999, '']) {
+    const summary = await scan(bound, 'price-v1');
+    assert.equal(summary.allTime.clients['claude-proxy'], 5);
+    assert.equal(summary.allTime.clientCosts['claude-proxy'], 5);
+  }
+  const history = await collectHistoryOnce({ ...options, clients, todayKey: day, pricingRevision: 'price-v1', lookupModelPricing,
+    runGraph: async () => graph({ ...graphRow('claude', model, 5), tokens: { input: 5, cacheRead: 100 }, cost: 10 }) });
+  assert.equal(history.daily[0].perClient['claude-proxy'].cost, 5);
+  assert.deepEqual(calls, [model]);
+  await scan('2026-12-01', 'price-v2');
+  assert.deepEqual(calls, [model, model]);
+});
+
+test('changing Kiro tracking nets only routed models out of both archives in either direction', async t => {
+  const { applyArchivedClientUsage, captureArchivedClientUsage } = require('../../src/shared/usage/clientUsageArchive');
+  const { applySessionUsageArchive, captureSessionUsageArchive } = require('../../src/shared/usage/sessionUsageArchive');
+  const { options } = fixture(t);
+  const now = new Date(day + 'T04:00:00Z');
+  let anchor;
+  const tick = async (targetClients, routed, native, tracked = clients) => {
+    const result = await collectUsageOnce({
+      ...options, now, clients: tracked, targetClients, deviceId: 'test', allTimeSince: '2025-01-01', limitsEnabled: false,
+      todayOnlyAnchor: targetClients && { ...anchor.windowsPeriods, dateKey: localTodayKey(now), todayPartitions: anchor.todayPartitions },
+      onAnchorComputed: value => { anchor = value; },
+      runTokscale: async input => ({ entries: [
+        ...(input.clients.includes('claude') ? [entry('S', 'kiro/' + model, routed)] : []),
+        ...(input.clients.includes('kiro') ? [{ ...entry('S', model, native), client: 'kiro' }] : [])
+      ] })
+    });
+    assert.equal(result.today.totalTokens, routed + native);
+    return result;
+  };
+  await tick('', 10, 100);
+  await tick('claude', 20, 100);
+  await tick('kiro', 20, 130);
+  await tick('claude-proxy', 35, 130);
+  const full = await tick('', 35, 130);
+  const untracked = await tick('', 35, 0, clients.replace(',kiro', ''));
+  const retracked = await tick('', 35, 130);
+  for (const [from, to, client] of [[full, untracked, 'kiro'], [untracked, retracked, 'claude-proxy']]) {
+    const sessionArchive = captureSessionUsageArchive({}, from, now);
+    const clientArchive = captureArchivedClientUsage({}, from, client, now);
+    const restored = applyArchivedClientUsage(to, clientArchive, { now });
+    for (const result of [restored, applySessionUsageArchive(to, sessionArchive, { now }),
+      applySessionUsageArchive(restored, sessionArchive, { now })]) {
+      for (const period of ['today', 'month', 'allTime']) {
+        assert.equal(result[period].totalTokens, 165);
+        assert.equal(result[period].costUsd, 2);
+        assert.deepEqual(result[period].models, { [model]: 130, ['kiro/' + model]: 35 });
+      }
+    }
+  }
+});
+
+test('archive replay matches the routed session and model even when Claude is the fallback', () => {
+  const { extractUsageFromTokscale } = require('../../src/shared/usage');
+  const { applyArchivedClientUsage, captureArchivedClientUsage } = require('../../src/shared/usage/clientUsageArchive');
+  const { applySessionUsageArchive, captureSessionUsageArchive } = require('../../src/shared/usage/sessionUsageArchive');
+  const routed = 'kiro/' + model;
+  const report = (...entries) => ({ allTime: extractUsageFromTokscale({ entries }) });
+  const old = report(...[entry('S', routed, 35), entry('native', model, 130), entry('other', routed, 7)]
+    .map(row => ({ ...row, client: 'kiro' })));
+  const sessionArchive = captureSessionUsageArchive({}, old);
+  const clientArchive = captureArchivedClientUsage({}, old, 'kiro');
+  for (const client of ['claude', 'claude-proxy']) {
+    const live = report({ ...entry('S', routed, 40), client });
+    for (const result of [applyArchivedClientUsage(live, clientArchive), applySessionUsageArchive(live, sessionArchive)]) {
+      assert.equal(result.allTime.totalTokens, 177);
+      assert.equal(result.allTime.sessions['kiro:S'], undefined);
+      assert.equal(result.allTime.sessions['kiro:other'].totalTokens, 7);
+      assert.equal(result.allTime.sessions['kiro:native'].totalTokens, 130);
+    }
+  }
+});

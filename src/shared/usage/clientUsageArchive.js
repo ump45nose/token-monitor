@@ -8,6 +8,7 @@ const {
 } = require('../clientIdentitySplits');
 const {
   archivedSessionInput,
+  excludeLiveClaudeRoutes,
   cloneJson,
   cloneSummaryWithSharedSessions,
   hasSummaryPeriod,
@@ -457,7 +458,7 @@ function netOutLiveUsage(usage, livePeriod, splitDef, liveSessionIds) {
   // disappearing, and a figure that is too low is a smaller error than one that
   // counts the same tokens twice. Real captures carry session detail for every
   // period, so this path is a guard rather than the normal route.
-  if (archivedSessions.length === 0 || !liveSessionIds?.size) {
+  if (splitDef && (archivedSessions.length === 0 || !liveSessionIds?.size)) {
     let liveTokens = 0;
     let liveCost = 0;
     const models = { ...(usage?.models || {}) };
@@ -497,26 +498,20 @@ function netOutLiveUsage(usage, livePeriod, splitDef, liveSessionIds) {
   let matchedSession = false;
   for (const [key, session] of archivedSessions) {
     const sessionId = sessionIdFromKey(key, session);
-    if (sessionId && liveSessionIds.has(sessionId)) {
-      matchedSession = true;
-      removedTokens += Math.max(0, Math.round(numberValue(session?.totalTokens)));
-      removedCost += numberValue(session?.costUsd);
-      // Removing the session but not its model rows would leave the breakdown
-      // counting usage the totals no longer do — the live scan adds the same
-      // models back under the split id.
-      for (const [model, tokens] of Object.entries(session?.models || {})) {
-        if (models[model] === undefined) continue;
-        models[model] = Math.max(0, Math.round(numberValue(models[model]) - numberValue(tokens)));
-        if (models[model] === 0) delete models[model];
+    const retained = sessionId && liveSessionIds?.has(sessionId)
+      ? null : excludeLiveClaudeRoutes(session, livePeriod.sessions);
+    if (retained) sessions[key] = retained;
+    if (retained === session) continue;
+    matchedSession = true;
+    removedTokens += numberValue(session.totalTokens) - numberValue(retained?.totalTokens);
+    removedCost += numberValue(session.costUsd) - numberValue(retained?.costUsd);
+    for (const [field, totals] of [['models', models], ['modelCosts', modelCosts]]) {
+      for (const [model, value] of Object.entries(session[field] || {})) {
+        if (totals[model] === undefined || Object.hasOwn(retained?.[field] || {}, model)) continue;
+        totals[model] = Math.max(0, numberValue(totals[model]) - numberValue(value));
+        if (totals[model] === 0) delete totals[model];
       }
-      for (const [model, cost] of Object.entries(session?.modelCosts || {})) {
-        if (modelCosts[model] === undefined) continue;
-        modelCosts[model] = Math.max(0, numberValue(modelCosts[model]) - numberValue(cost));
-        if (modelCosts[model] === 0) delete modelCosts[model];
-      }
-      continue;
     }
-    sessions[key] = session;
   }
   if (!matchedSession) return usage;
   return {
@@ -614,8 +609,8 @@ function applyArchivedClientUsage(summary, archive, options = {}) {
       const liveIndex = (splitDef || hasUsageSessions) ? liveSessionsFor(periodName, livePeriod) : null;
       const pair = splitDef
         || (hasUsageSessions && liveIndex.rawClients.has(client) ? { merged: client, splits: [] } : null);
-      const effective = pair
-        ? netOutLiveUsage(usage, livePeriod, pair, liveSessionIdsForPair(liveIndex, pair))
+      const effective = pair || hasUsageSessions
+        ? netOutLiveUsage(usage, livePeriod, pair, pair && liveSessionIdsForPair(liveIndex, pair))
         : usage;
       if (!hasUsage(effective)) continue;
       addClientUsage(writePeriod(periodName), client, effective, shareSessions);

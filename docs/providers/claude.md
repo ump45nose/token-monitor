@@ -67,7 +67,9 @@ A session is Desktop when any local signal says so: its transcript head records 
 
 Official Desktop sessions take precedence over model prefixes. Other sessions using a known tool prefix such as `kiro/` count under that tool when tracked, with the full model name preserved. Unknown prefixes, untracked destinations and the third-party Desktop build use `claude-proxy` when tracked. Unprefixed and `anthropic/` requests use the official Anthropic request ID format to distinguish Claude Code from proxy traffic. Missing or unreadable evidence defaults to Claude Code. This is a local attribution heuristic, independent of account credentials.
 
-The collector deduplicates streamed assistant usage and apportions scanner totals by component for each session and each local calendar day. Costs use relative input, output, cache read and cache write weights of 1, 5, 0.1 and 1.25. Graphs lack session IDs, so a missing transcript can limit historical attribution. A fresh scan replaces a retained model distribution only when its total covers the prior one. Dates absent from the scan stay archived.
+The collector folds subagents into their parent session and deduplicates streamed and mirrored usage by message ID and request ID together. Each local day counts a repeated turn once, including copies in forks. Split rows preserve scanner totals by component. Costs use offline model prices for input, output, cache reads and five-minute and one-hour writes, with relative weights when pricing is unavailable.
+
+Graphs lack session IDs. For unprefixed models, local transcripts covering less than 95% of a scanner row leave the unexplained remainder under Claude Code and cannot replace a previously observed split. A fresh distribution must also cover the retained total. Dates absent from the scan stay archived.
 
 Watch ticks refresh all tracked Claude siblings together. Routed usage stays in the Claude source partition so a native tool refresh cannot overwrite it. The Desktop and Proxy rows are seeded once for existing Claude users at identity generations 3 and 4 respectively. WSL scans remain separate.
 

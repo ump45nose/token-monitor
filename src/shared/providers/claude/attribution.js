@@ -12,7 +12,13 @@ const { boundedWalk, classifyEntrypoint, createClaudeDesktopSessionIndex, DESKTO
 
 const { tools, PROXY, prefixTarget, normalizeClaudeModel } = require('./modelRoutes');
 const DESKTOP_CLIENT = 'claude-desktop';
-const components = ['input', 'output', 'cacheRead', 'cacheWrite', 'messages'];
+const tokenFields = ['input', 'output', 'cacheRead', 'cacheWrite'];
+const components = [...tokenFields, 'cacheWrite5m', 'cacheWrite1h', 'messages'];
+
+/** @param {Row} usage */
+function tokenTotal(usage) {
+  return tokenFields.reduce((total, key) => total + (usage[key] || 0), 0);
+}
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {Map<string, Record<string, number>>} Shares */
@@ -30,8 +36,13 @@ function source(model, variant, official) {
 /** @param {Shares} shares @param {string} client @param {Row} usage */
 function add(shares, client, usage) {
   const bucket = shares.get(client) || {};
-  for (const key of components) bucket[key] = (bucket[key] || 0) + (usage[key] || 0);
+  accumulate(bucket, usage);
   shares.set(client, bucket);
+}
+
+/** @param {Row} bucket @param {Row} usage */
+function accumulate(bucket, usage) {
+  for (const key of components) bucket[key] = (bucket[key] || 0) + (usage[key] || 0);
 }
 
 // Bound individual records and file reads. A single tool result can be much
@@ -59,7 +70,7 @@ function readRecords(file, size, visit) {
         }
         if (length <= maxLine) {
           const line = parts.length ? Buffer.concat([...parts, part]) : part;
-          if (line.includes('"usage"') || line.includes('"entrypoint"')) {
+          if (line.includes('"usage"') || line.includes('"entrypoint"') || line.includes('"user"')) {
             let record;
             try { record = JSON.parse(line.toString()); } catch { /* malformed or incomplete */ }
             if (record) visit(record);
@@ -76,6 +87,23 @@ function readRecords(file, size, visit) {
   }
 }
 
+// A stream and its mirror can each contain only a partial observation.
+// Never mutate an observation cached by another file or collection.
+/**
+ * @param {Map<string | symbol, Row>} messages
+ * @param {string | symbol} key
+ * @param {Row} item
+ */
+function mergeMessage(messages, key, item) {
+  const previous = messages.get(key);
+  if (!previous) return messages.set(key, item);
+  const merged = { ...previous };
+  for (const field of tokenFields) merged[field] = Math.max(previous[field], item[field]);
+  merged.cacheWrite1h = Math.max(previous.cacheWrite1h, item.cacheWrite1h);
+  merged.cacheWrite5m = merged.cacheWrite - merged.cacheWrite1h;
+  return messages.set(key, merged);
+}
+
 const files = new Map();
 /** @param {string} file @param {Intl.DateTimeFormat} calendar */
 function transcript(file, calendar) {
@@ -84,39 +112,42 @@ function transcript(file, calendar) {
     const zone = calendar.resolvedOptions().timeZone;
     const cached = files.get(file);
     if (cached && cached.size === size && cached.mtimeMs === mtimeMs && cached.zone === zone) return cached;
-    const messages = new Set();
-    const seen = new Map();
+    const messages = new Map();
     /** @type {string | null} */
     let variant = null;
+    /** @type {string | undefined} */
+    let turnStart;
     readRecords(file, size, record => {
       if (variant === null) variant = classifyEntrypoint(record.entrypoint);
+      // Tokscale dates the first reply at the preceding user/tool turn,
+      // which may fall on the previous calendar day.
+      if (record.type === 'user') {
+        turnStart = record.timestamp;
+        return;
+      }
+      if (record.type !== 'assistant') return;
       const message = record.message;
       const usage = message?.usage;
-      if (record.type !== 'assistant' || !usage || typeof usage !== 'object') return;
+      const date = new Date(turnStart || record.timestamp);
+      turnStart = undefined;
+      if (!usage || typeof usage !== 'object') return;
       const model = modelKey(message);
       if (!model || model === '<synthetic>') return;
-      const id = message.id && 'm:' + message.id;
-      const request = record.requestId && 'r:' + record.requestId;
-      const item = seen.get(id) || seen.get(request) || { model, messages: 1 };
-      if (id) seen.set(id, item);
-      if (request) seen.set(request, item);
-      const date = new Date(record.timestamp);
-      if (Number.isFinite(date.getTime())) item.date = calendar.format(date);
-      item.official ||= /^req_01[0-9A-Za-z]+$/.test(record.requestId);
-      item.input = Math.max(item.input || 0, Number(usage.input_tokens) || 0);
-      item.output = Math.max(item.output || 0, Number(usage.output_tokens) || 0);
-      item.cacheRead = Math.max(item.cacheRead || 0, Number(usage.cache_read_input_tokens) || 0);
-      item.cacheWrite = Math.max(item.cacheWrite || 0, Number(usage.cache_creation_input_tokens) || 0);
-      messages.add(item);
+      const key = message.id || record.requestId
+        ? JSON.stringify([message.id || null, record.requestId || null]) : Symbol();
+      const cacheWrite = Number(usage.cache_creation_input_tokens) || 0;
+      const cacheWrite1h = Number(usage.cache_creation?.ephemeral_1h_input_tokens) || 0;
+      const item = {
+        model, messages: 1, date: Number.isFinite(date.getTime()) ? calendar.format(date) : undefined,
+        official: /^req_01[0-9A-Za-z]+$/.test(record.requestId),
+        input: Number(usage.input_tokens) || 0, output: Number(usage.output_tokens) || 0,
+        cacheRead: Number(usage.cache_read_input_tokens) || 0, cacheWrite,
+        cacheWrite5m: Number(usage.cache_creation?.ephemeral_5m_input_tokens ?? (cacheWrite - cacheWrite1h)),
+        cacheWrite1h
+      };
+      if (tokenTotal(item)) mergeMessage(messages, key, item);
     });
-    const totals = new Map();
-    for (const item of messages) {
-      const key = JSON.stringify([item.date, item.model, item.official]);
-      const bucket = totals.get(key) || { date: item.date, model: item.model, official: item.official };
-      for (const field of components) bucket[field] = (bucket[field] || 0) + item[field];
-      totals.set(key, bucket);
-    }
-    const result = { size, mtimeMs, zone, variant, totals: [...totals.values()] };
+    const result = { size, mtimeMs, zone, variant, messages };
     if (files.size >= 50000) files.clear();
     files.set(file, result);
     return result;
@@ -135,6 +166,8 @@ function createClaudeAttributionIndex(options) {
   const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: options.timeZone });
   const paths = new Map();
   const sessions = new Map();
+  const parents = new Map();
+  const dailyIds = new Set();
   const daily = new Map();
   let discovered = false;
   let indexed = false;
@@ -150,8 +183,14 @@ function createClaudeAttributionIndex(options) {
         if (!entry.isFile() || !entry.name.endsWith('.jsonl')) return false;
         if (variant && !/[\\/]\.claude[\\/](projects|transcripts)[\\/]/.test(file)) return false;
         const id = path.basename(file, '.jsonl');
-        if (!paths.has(id)) paths.set(id, new Map());
-        paths.get(id).set(file, variant);
+        const dir = path.dirname(file);
+        const parent = path.basename(dir) === 'subagents' ? path.basename(path.dirname(dir)) : id;
+        if (parent !== id) parents.set(id, parent);
+        dailyIds.add(parent);
+        for (const key of new Set([id, parent])) {
+          if (!paths.has(key)) paths.set(key, new Map());
+          paths.get(key).set(file, variant);
+        }
         return false;
       }, budget);
     }
@@ -164,18 +203,34 @@ function createClaudeAttributionIndex(options) {
   }
 
   /** @param {string} id */
-  function session(id) {
-    if (sessions.has(id)) return sessions.get(id);
-    discover();
-    let variant = desktop.classify(id);
-    const rows = [];
-    for (const [file, owner] of paths.get(id) || []) {
+  function readSession(id) {
+    const parent = parents.get(id);
+    let variant = desktop.classify(id) || (parent && desktop.classify(parent));
+    const group = paths.get(id);
+    const messages = new Map();
+    for (const [file, owner] of group || []) {
       const data = transcript(file, calendar);
       if (!data) continue;
       variant ||= data.variant || owner;
-      rows.push(...data.totals);
+      if (group.size === 1) return { variant, messages: data.messages };
+      for (const [key, item] of data.messages) mergeMessage(messages, key, item);
     }
-    const result = { variant, rows };
+    return { variant, messages };
+  }
+
+  /** @param {string} id */
+  function session(id) {
+    if (sessions.has(id)) return sessions.get(id);
+    discover();
+    const { variant, messages } = readSession(id);
+    const totals = new Map();
+    for (const item of messages.values()) {
+      const key = JSON.stringify([item.date, item.model, item.official]);
+      const bucket = totals.get(key) || { date: item.date, model: item.model, official: item.official };
+      accumulate(bucket, item);
+      totals.set(key, bucket);
+    }
+    const result = { variant, rows: [...totals.values()] };
     sessions.set(id, result);
     return result;
   }
@@ -184,10 +239,13 @@ function createClaudeAttributionIndex(options) {
   function day(date, model) {
     if (!indexed) {
       discover();
-      for (const id of paths.keys()) {
-        const { variant, rows } = session(id);
-        for (const row of rows) {
-          if (!row.date) continue;
+      // Forked transcripts can also replay a turn under a different filename.
+      const seen = new Set();
+      for (const id of dailyIds) {
+        const { variant, messages } = readSession(id);
+        for (const [identity, row] of messages) {
+          if (!row.date || seen.has(identity)) continue;
+          seen.add(identity);
           const key = row.date + ':' + row.model;
           const shares = daily.get(key) || new Map();
           add(shares, source(row.model, variant, row.official), row);
@@ -217,29 +275,68 @@ function distribute(total, weights, integer) {
   return parts;
 }
 
-/** @param {Row} row @param {Shares} shares */
-function split(row, shares) {
+/** @param {Row} bucket @param {Row} [quote] */
+function weightedCost(bucket, quote) {
+  const rates = quote?.pricing || quote;
+  const input = rates?.inputCostPerToken ?? 1;
+  const write = rates?.cacheCreationInputTokenCost ?? 1.25 * input;
+  return bucket.input * input + bucket.output * (rates?.outputCostPerToken ?? 5 * input)
+    + bucket.cacheRead * (rates?.cacheReadInputTokenCost ?? 0.1 * input)
+    + bucket.cacheWrite5m * write
+    + bucket.cacheWrite1h * (quote?.allRates?.cache_creation_input_token_cost_above_1hr ?? 2 * input);
+}
+
+/** @param {Row} row @param {Shares} shares @param {Row} options */
+function split(row, shares, options) {
   const clients = [...shares.keys()];
   if (clients.length === 1) return [{ ...row, client: clients[0] }];
   const nested = typeof row.tokens === 'object' ? row.tokens : null;
   const rows = clients.map(client => /** @type {Row} */ ({ ...row, client, ...(nested ? { tokens: { ...nested } } : {}) }));
   const buckets = [...shares.values()];
-  const totals = buckets.map(b => b.input + b.output + b.cacheRead + b.cacheWrite);
-  const fallback = totals.some(Boolean) ? totals : buckets.map(b => b.messages);
-  const costs = buckets.map(b => b.input + 5 * b.output + 0.1 * b.cacheRead + 1.25 * b.cacheWrite);
+  const fallback = buckets.map(tokenTotal);
+  /** @param {string} key */
+  function weightsFor(key) {
+    if (key === 'total') return fallback;
+    const weights = buckets.map(b => b[key]);
+    return weights.some(Boolean) ? weights : fallback;
+  }
   for (const [field, key] of Object.entries({
     input: 'input', output: 'output', cacheRead: 'cacheRead', cacheWrite: 'cacheWrite',
-    messages: 'messages', messageCount: 'messages', reasoning: 'output', cost: 'cost', costUsd: 'cost'
+    messages: 'messages', messageCount: 'messages', reasoning: 'output', unpricedTokens: 'total'
   })) {
     const token = nested && field in nested;
     const total = (token ? nested : row)[field];
     if (!Number.isFinite(total)) continue;
-    const weights = key === 'cost' ? costs : buckets.map(b => b[key]);
-    distribute(total, weights.some(Boolean) ? weights : fallback, key !== 'cost')
+    distribute(total, weightsFor(key), true)
       .forEach((value, i) => { (token ? rows[i].tokens : rows[i])[field] = value; });
   }
+  if (row.performance) {
+    for (const part of rows) part.performance = { ...row.performance };
+    for (const [key, total] of Object.entries(row.performance)) {
+      // Coverage and rates are ratios, not additive counters.
+      if (!Number.isFinite(total) || !/^(timed|total|sample)/i.test(key)) continue;
+      const weight = /output|reasoning/i.test(key) ? 'output' : /sample/i.test(key) ? 'messages' : 'total';
+      distribute(total, weightsFor(weight), Number.isInteger(total))
+        .forEach((value, i) => { rows[i].performance[key] = value; });
+    }
+  }
+  /** @param {Row} [quote] */
+  function assignCost(quote) {
+    const costs = buckets.map(b => weightedCost(b, quote));
+    for (const field of ['cost', 'costUsd']) {
+      if (!Number.isFinite(row[field])) continue;
+      distribute(row[field], costs.some(Boolean) ? costs : fallback, false)
+        .forEach((value, i) => { rows[i][field] = value; });
+    }
+  }
+  if (row.cost || row.costUsd) {
+    const model = modelKey(row);
+    const pricing = options.modelPricing;
+    if (options.deferClaudePricing) options.deferClaudePricing(model, assignCost);
+    else assignCost(typeof pricing === 'function' ? pricing(model) : pricing?.get?.(model) ?? pricing?.[model]);
+  }
   if (row.totalTokens !== undefined) {
-    const computed = rows.map(part => (part.input || 0) + (part.output || 0) + (part.cacheRead || 0) + (part.cacheWrite || 0));
+    const computed = rows.map(part => tokenTotal(part.tokens || part));
     const values = computed.reduce((a, b) => a + b, 0) === row.totalTokens
       ? computed : distribute(row.totalTokens, fallback, true);
     rows.forEach((part, i) => { part.totalTokens = values[i]; });
@@ -265,7 +362,7 @@ function attribution(clientsCsv, options) {
     const selected = new Map();
     for (const [id, counts] of shares) add(selected, target(id), counts);
     if (!selected.size) selected.set(target(fallback), {});
-    return split(row, selected).filter(r => requested.has(r.client));
+    return split(row, selected, options).filter(r => requested.has(r.client));
   }
   return { index, assign, derived, requested };
 }
@@ -325,9 +422,24 @@ function applyClaudeAttributionToGraph(graph, clientsCsv, options = {}) {
       const model = modelKey(row);
       const prefix = prefixTarget(model);
       if (!policy.derived && !prefix) return [row];
-      const shares = policy.index.day(day.date, model) || new Map();
-      if (shares.size || prefix) {
+      let shares = policy.index.day(day.date, model) || new Map();
+      /** @type {Row} */
+      const local = {};
+      for (const bucket of shares.values()) accumulate(local, bucket);
+      const localTotal = tokenTotal(local);
+      const tokens = row.tokens || row;
+      const rowTotal = tokenTotal(tokens);
+      if (prefix || (rowTotal > 0 && localTotal >= rowTotal * 0.95)) {
         options.claudeHistoryEvidence?.add(day.date + ':' + model);
+      } else if (localTotal && rowTotal) {
+        // A cached scanner row can outlive part of its source. Leave unknown
+        // components with Claude and never mutate the shared transcript index.
+        const remainder = Object.fromEntries(tokenFields.map(key => [key, Math.max(0, (tokens[key] || 0) - local[key])]));
+        remainder.messages = Math.max(0, (row.messages || 0) - local.messages);
+        remainder.cacheWrite5m = remainder.cacheWrite;
+        shares = new Map(shares);
+        shares.set('claude', { ...shares.get('claude') });
+        add(shares, 'claude', remainder);
       }
       return policy.assign(row, shares, prefix || 'claude');
     });

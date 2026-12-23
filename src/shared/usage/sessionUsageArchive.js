@@ -7,6 +7,7 @@ const { PERIODS, mergePeriods, normalizeClientName, normalizePeriod } = require(
 const { isSessionReasoningEffortClient } = require('../sessionLive');
 const {
   archivedSessionInput,
+  excludeLiveClaudeRoutes,
   cloneJson,
   hasSummaryPeriod,
   localDay,
@@ -687,8 +688,10 @@ function selectRetainedRow(retainedRows, row) {
 function replayRetainedRows(retainedRows, forkParents, shareSessions = false) {
   const supersededRows = [];
   const mergedRows = [];
-  for (const { period, key: archiveKey, entry, session } of retainedRows.values()) {
-    if (!hasSessionUsage(session)) continue;
+  for (const { period, key: archiveKey, entry, session: archived } of retainedRows.values()) {
+    if (!hasSessionUsage(archived)) continue;
+    const session = excludeLiveClaudeRoutes(archived, period.sessions);
+    if (!session) continue;
     // A row keyed under a merged id replays only after every other row: an
     // archived split-id copy of the same session is the same usage twice, and
     // the merged row can only see that overlap once the split row is already
