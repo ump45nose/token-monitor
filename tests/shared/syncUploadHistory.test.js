@@ -167,6 +167,7 @@ test('413 reduction acknowledges only accepted history detail, permitting later 
   const upload = createSyncPayloadUploader();
   const summary = summaryForUpload();
   summary.history.daily.at(-1).outputTokens = 123;
+  summary.history.daily.at(-1).perClient = { codex: { tokens: 123, outputTokens: 123 } };
   const bodies = [];
   const fetchFn = async (_url, request) => {
     bodies.push(JSON.parse(request.body));
@@ -174,7 +175,8 @@ test('413 reduction acknowledges only accepted history detail, permitting later 
   };
   const reduced = await upload(fetchFn, 'https://hub.invalid', { summary });
   assert.equal(reduced.retried, true);
-  assert.equal(reduced.payload.history.daily.at(-1).outputTokens, undefined);
+  assert.equal(reduced.payload.history.daily.at(-1).outputTokens, 123);
+  assert.equal(reduced.payload.history.daily.at(-1).perClient.codex.outputTokens, undefined);
   const restored = await upload(fetchFn, 'https://hub.invalid', { summary });
   assert.equal(restored.payload.history.daily.at(-1).outputTokens, 123);
 });
