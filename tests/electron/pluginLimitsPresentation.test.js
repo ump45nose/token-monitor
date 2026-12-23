@@ -22,7 +22,7 @@ test('desktop projection is immutable, repeatable and drops inactive readings wi
   assert.deepEqual(projectPluginLimits(shown, snapshot), shown);
   assert.equal(shown.limits.providers[1].pluginQuota.label, 'API pool');
   assert.deepEqual(projectPluginLimits(shown, { modules: [], providers: [reading] }).limits.providers, raw.limits.providers);
-  assert.equal(normalizeLimitProvider(reading), null);
+  assert.equal(normalizeLimitProvider(reading)?.provider, id);
 });
 test('native dock and Notch share module money, identity and presentation while disabled references stay out', () => {
   const stats = projectPluginLimits(base(), snapshot);
