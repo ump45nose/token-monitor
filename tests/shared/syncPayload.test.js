@@ -744,3 +744,14 @@ test('new daily totals never evict legacy detail that already fits the sync budg
   assert.equal(reduced.payload.history.summary.activeDaysComplete, false);
   assert.equal(reduced.payload.allTimeProjectsOmitted, true, 'legacy reduction still applies when necessary');
 });
+
+test('daily pairs survive upload and are omitted atomically under budget pressure', () => {
+  const perClientModels = { claude: { opus: { tokens: 10, cacheReadTokens: 3, unclassifiedTokens: 0 } } };
+  const history = { daily: [{ date: '2026-07-18', tokens: 10, perClientModels }], dailyTotals: [{ date: '2026-07-18', tokens: 10 }] };
+  const full = serializeSyncPayload({ history });
+  assert.deepEqual(full.payload.history.daily[0].perClientModels, perClientModels);
+  const small = serializeSyncPayload({ history }, { maxBytes: full.bytes - 1 });
+  assert.equal(Object.hasOwn(small.payload.history.daily[0], 'perClientModels'), false);
+  assert.deepEqual(small.payload.history.dailyTotals, history.dailyTotals);
+  assert.deepEqual(history.daily[0].perClientModels, perClientModels);
+});

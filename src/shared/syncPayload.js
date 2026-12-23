@@ -203,6 +203,7 @@ function buildSyncPayload(summary, {
   omitDailyTotals = false,
   omitAllTimeProjects = false,
   omitHistoryTokenComponents = false,
+  omitClientModels = false,
   omitHistoricalModelThroughput = false,
   omitModelThroughput = false,
   syncSessionTitles = false,
@@ -231,6 +232,9 @@ function buildSyncPayload(summary, {
   }
   if (!omitHistory && summary.history && typeof summary.history === 'object') {
     payload.history = historyForUpload(summary);
+    if (omitClientModels && Array.isArray(payload.history.daily)) {
+      payload.history = { ...payload.history, daily: payload.history.daily.map(({ perClientModels: _pairs, ...day }) => day) };
+    }
     if (omitHistoryTokenComponents) {
       payload.history = historyWithoutTokenComponents(payload.history);
     }
@@ -316,6 +320,12 @@ function serializeSyncPayload(summary, options = {}) {
     return { payload, body, bytes: body ? Buffer.byteLength(body, 'utf8') : 0 };
   }
   let body = JSON.stringify(payload);
+  // Drop optional pair detail as a unit before displacing existing history.
+  if (Buffer.byteLength(body, 'utf8') > maxBytes && payload.history?.daily?.some(row => row.perClientModels)) {
+    buildOptions.omitClientModels = true;
+    payload = buildSyncPayload(summary, buildOptions);
+    body = JSON.stringify(payload);
+  }
   if (Buffer.byteLength(body, 'utf8') > maxBytes && Array.isArray(payload.history?.dailyTotals)) {
     // The additive calendar must not evict detail that fit before it existed.
     // Keep this option across later rebuilds if legacy reductions are also needed.

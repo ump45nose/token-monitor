@@ -60,6 +60,14 @@ for (const kind of ['Node', 'Worker']) {
       summary: { activeDaysComplete: true }
     } });
     const history = async () => await (await request(`${base}/api/history`, { headers })).json();
+    const date = new Date().toISOString().slice(0, 10);
+    const pair = { tokens: 10, messages: 2, cost: 1, cacheReadTokens: 4, unclassifiedTokens: 0 };
+    const perClientModels = { claude: { opus: pair } };
+    await post({ deviceId: 'bandwidth-fixture', allTime: { totalTokens: 10 }, history: {
+      daily: [{ date, ...pair, perClient: { claude: pair }, perModel: { opus: pair }, perClientModels }],
+      monthly: [], dailyTotals: [{ date, tokens: 10 }], summary: { activeDaysComplete: true }
+    } });
+    assert.deepEqual((await history()).daily[0].perClientModels, perClientModels);
     await post({ deviceId: 'unknown-lifetime', today: { totalTokens: 5 } });
     assert.equal((await history()).summary.activeDaysComplete, false);
     stored = await devices();

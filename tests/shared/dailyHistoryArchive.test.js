@@ -1544,3 +1544,32 @@ test('native Vibe completions retain disjoint reasoning in sessions and daily hi
     assert.equal(historyFrom(raw, dates[1]).daily.find(day => day.date === date).tokens, 1400);
   }
 });
+
+test('archive round trip preserves pair pricing, messages and partial components without a scan', () => {
+  const date = '2026-07-18';
+  const row = { ...client('claude', 'opus', 10, 1, 3), tokens: { input: 10, cacheRead: 4, cacheWrite: 2, output: 3 },
+    unpricedTokens: 5, unclassifiedTokens: 6, tokenComponentsAvailable: false };
+  const archive = captureDailyHistoryArchive({}, graph(date, [row, row]), { todayKey: date });
+  const restored = graphFromDailyHistoryArchive([], JSON.parse(JSON.stringify(archive)));
+  assert.deepEqual(historyFrom(restored).daily[0].perClientModels.claude.opus, {
+    tokens: 38, cost: 2, messages: 6, cacheReadTokens: 8, cacheWriteTokens: 4, outputTokens: 6,
+    unclassifiedTokens: 12, unpricedTokens: 10
+  });
+});
+
+test('live summaries recover unique pairs without assigning shared cache to multiple owners', () => {
+  const date = '2026-07-18';
+  const archive = captureLiveDailyHistory({}, {
+    totalTokens: 30, clients: { claude: 20, codex: 10 }, models: { opus: 20, other: 10 },
+    clientModels: { claude: { opus: 10, other: 10 }, codex: { opus: 10 } },
+    clientModelUnpricedTokens: { claude: { opus: 3 } }, cacheReadTokens: 9,
+    clientCacheReads: { claude: 7, codex: 2 }, modelCacheReads: { opus: 5, other: 4 },
+    capabilities: { tokenComponents: true }
+  }, { todayKey: date });
+  const pairs = historyFrom(graphFromDailyHistoryArchive([], archive)).daily[0].perClientModels;
+  assert.equal(pairs.codex.opus.cacheReadTokens, 2);
+  assert.equal(pairs.claude.other.cacheReadTokens, 4);
+  assert.equal(pairs.claude.opus.unpricedTokens, 3);
+  assert.equal(pairs.claude.opus.cacheReadTokens, undefined);
+  assert.equal(pairs.claude.opus.unclassifiedTokens, 10);
+});

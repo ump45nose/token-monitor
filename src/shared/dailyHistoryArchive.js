@@ -55,6 +55,7 @@ function normalizeObservation(value) {
     && componentTokens + unclassifiedTokens <= tokens
     && unclassifiedTokens === 0
     && (tokens === 0 || value.tokenComponentsAvailable === true);
+  const unpricedTokens = Math.min(tokens, Math.max(0, Math.round(num(value.unpricedTokens))));
   if (tokens === 0 && cost === 0 && messages === 0) return null;
   return {
     client,
@@ -65,14 +66,13 @@ function normalizeObservation(value) {
     tokens,
     cost,
     messages,
+    ...(unpricedTokens > 0 ? { unpricedTokens } : {}),
     ...(typeof value.pricingRevision === 'string' ? { pricingRevision: value.pricingRevision } : {}),
     ...(unclassifiedTokens > 0 ? { unclassifiedTokens } : {}),
-    ...(tokenComponentsAvailable ? {
-      tokenComponentsAvailable: true,
-      ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
-      ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
-      ...(outputTokens > 0 ? { outputTokens } : {})
-    } : {}),
+    ...(tokenComponentsAvailable ? { tokenComponentsAvailable: true } : {}),
+    ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
+    ...(outputTokens > 0 ? { outputTokens } : {}),
     ...(reasoningTokens > 0 ? { reasoningTokens } : {})
   };
 }
@@ -85,6 +85,7 @@ function addObservation(previous, candidate) {
     tokens: previous.tokens + candidate.tokens,
     cost: previous.cost + candidate.cost,
     messages: previous.messages + candidate.messages,
+    unpricedTokens: num(previous.unpricedTokens) + num(candidate.unpricedTokens),
     reasoningTokens: num(previous.reasoningTokens) + num(candidate.reasoningTokens),
     tokenComponentsAvailable: previous.tokenComponentsAvailable === true
       && candidate.tokenComponentsAvailable === true,
@@ -568,13 +569,14 @@ function captureDailyHistoryArchive(existingArchive, graphs, options = {}) {
 function periodLiveDay(period, date) {
   if (!period || typeof period !== 'object' || !DAY_KEY_RE.test(date)) return null;
   const observations = new Map();
-  const addObservation = (client, modelId, tokens, cost) => {
+  const addObservation = (client, modelId, tokens, cost, unpricedTokens = 0) => {
     const observation = {
       client,
       modelId,
       tokens: Math.max(0, Math.round(num(tokens))),
       cost: Math.max(0, num(cost)),
-      messages: 0
+      messages: 0,
+      unpricedTokens
     };
     // Keep source labels until normalizeDay can fold their component buckets too.
     const key = JSON.stringify([client, modelId]);
@@ -585,6 +587,7 @@ function periodLiveDay(period, date) {
     }
     previous.tokens += observation.tokens;
     previous.cost += observation.cost;
+    previous.unpricedTokens += observation.unpricedTokens;
   };
   const clientModels = period.clientModels && typeof period.clientModels === 'object'
     ? period.clientModels
@@ -606,7 +609,7 @@ function periodLiveDay(period, date) {
     for (const modelId of modelIds) {
       const modelTokens = Math.max(0, Math.round(num(models[modelId])));
       const modelCost = Math.max(0, num(clientModelCosts[client]?.[modelId]));
-      addObservation(client, modelId, modelTokens, modelCost);
+      addObservation(client, modelId, modelTokens, modelCost, num(period.clientModelUnpricedTokens?.[client]?.[modelId]));
       modeledTokens += modelTokens;
       modeledCost += modelCost;
     }
@@ -931,6 +934,7 @@ function graphFromDailyHistoryArchive(graphs, archive, options = {}) {
           ...(num(observation.unclassifiedTokens) > 0
             ? { unclassifiedTokens: num(observation.unclassifiedTokens) }
             : {}),
+          ...(observation.unpricedTokens > 0 ? { unpricedTokens: observation.unpricedTokens } : {}),
           cost: observation.cost,
           messages: observation.messages
         }))

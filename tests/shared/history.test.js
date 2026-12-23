@@ -5,7 +5,7 @@ const test = require('node:test');
 
 const {
   sumTokens, sumOutputTokens, num, parseGraphResult, computeIntensities, localDayKey,
-  computeStreaks, monthlyRollup, normalizeHistory, mergeHistories
+  computeStreaks, monthlyRollup, normalizeHistory, mergeHistories, mergeDailyMaps
 } = require('../../src/shared/history');
 
 function graphFromDays(days) {
@@ -108,12 +108,12 @@ test('parseGraphResult folds client rows into perClient/perModel and derives day
     cacheReadTokens: 2, cacheWriteTokens: 1, outputTokens: 5
   });
   assert.deepEqual(day.perModel.opus, {
-    tokens: 30, cost: 1.0,
+    tokens: 30, cost: 1.0, messages: 3,
     unclassifiedTokens: 0,
     cacheReadTokens: 4, cacheWriteTokens: 1, outputTokens: 20
   });
   assert.deepEqual(day.perModel.gpt, {
-    tokens: 10, cost: 0.5,
+    tokens: 10, cost: 0.5, messages: 1,
     unclassifiedTokens: 0,
     cacheReadTokens: 2, cacheWriteTokens: 1, outputTokens: 5
   });
@@ -276,7 +276,7 @@ test('parseGraphResult is defensive about missing/garbage input', () => {
     date: '2026-01-01', tokens: 0, cost: 0, messages: 0,
     cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, unclassifiedTokens: 0,
     tokenComponentsAvailable: true,
-    activeTimeMs: 0, perClient: {}, perModel: {}
+    activeTimeMs: 0, perClient: {}, perModel: {}, perClientModels: {}
   });
 });
 
@@ -691,4 +691,33 @@ test('mergeHistories accepts compact calendars larger than the engine argument l
     assert.equal(result.summary.activeDays, 1);
     assert.deepEqual(result.dailyTotals, [{ date: '2024-01-01', tokens: 10, cost: 0, activeTimeMs: 0 }]);
   }
+});
+
+test('daily pairs conserve both margins, including shared models and normalized clients', () => {
+  const date = '2026-07-18';
+  const modelId = 'claude-opus-5-5';
+  const clients = ['micode', 'mimo', 'reasonix', 'claude', 'claude'].map((client, i) => ({
+    client, modelId: i === 4 ? 'other' : modelId, cost: i + 1, messages: 2,
+    tokens: { input: 10, cacheRead: i, cacheWrite: 1, output: 2 }, unpricedTokens: i
+  }));
+  const h = normalizeHistory(parseGraphResult({ contributions: [{ date, clients }] }), { todayKey: date });
+  const day = h.daily[0];
+  const pairs = day.perClientModels;
+  assert.equal(pairs.mimo[modelId].tokens, 27);
+  assert.equal(pairs.reasonix[modelId].messages, 0);
+  assert.equal(pairs.claude[modelId].tokens, 16);
+  const check = (values, total) => {
+    for (const key of ['tokens', 'cost', 'messages', 'unpricedTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'unclassifiedTokens']) {
+      assert.equal(values.reduce((sum, v) => sum + (v[key] || 0), 0), total[key] || 0, key);
+    }
+  };
+  for (const [client, total] of Object.entries(day.perClient)) check(Object.values(pairs[client]), total);
+  for (const [model, total] of Object.entries(day.perModel)) check(Object.values(pairs).map(m => m[model]).filter(Boolean), total);
+  const merged = mergeDailyMaps([h, h])[0];
+  check([pairs.mimo[modelId], pairs.mimo[modelId]], merged.perClientModels.mimo[modelId]);
+  const legacy = { daily: [{ date, tokens: 1 }] };
+  const partial = { daily: [{ ...day, perClientModels: { mimo: pairs.mimo } }] };
+  assert.equal(Object.hasOwn(mergeDailyMaps([h, partial])[0], 'perClientModels'), false);
+  for (const list of [[legacy, h], [h, legacy, h]]) assert.equal(Object.hasOwn(mergeDailyMaps(list)[0], 'perClientModels'), false);
+  assert.deepEqual(mergeDailyMaps([h, { daily: [{ date, tokens: 0 }] }])[0].perClientModels, pairs);
 });

@@ -196,6 +196,7 @@ function parseGraphResult(raw) {
     if (!date) continue;
     const perClient = {};
     const perModel = {};
+    const perClientModels = {};
     let tokens = 0;
     let cost = 0;
     let unpricedTokens = 0;
@@ -216,7 +217,9 @@ function parseGraphResult(raw) {
       const cacheRead = num(c.tokens?.cacheRead ?? c.tokens?.cache_read);
       const cacheWrite = num(c.tokens?.cacheWrite ?? c.tokens?.cache_write);
       const output = sumOutputTokens(c.tokens, client);
-      const componentsAvailable = c.tokenComponentsAvailable !== false;
+      const componentsAvailable = c.tokenComponentsAvailable !== false
+        && (!row.tokenComponentSummary || c.tokenComponentsAvailable === true
+          || cacheRead + cacheWrite + output > 0);
       const hasExplicitUnclassified = Object.prototype.hasOwnProperty.call(c, 'unclassifiedTokens')
         || Object.prototype.hasOwnProperty.call(c, 'unclassified_tokens');
       const unclassified = Math.min(t, Math.max(0, hasExplicitUnclassified
@@ -236,32 +239,43 @@ function parseGraphResult(raw) {
       unclassifiedTokens += unclassified;
       tokenComponentsAvailable = tokenComponentsAvailable
         && (t === 0 || (componentsAvailable && unclassified === 0));
-      const pc = perClient[client] || (perClient[client] = {
-        tokens: 0, cost: 0, messages: 0, unclassifiedTokens: 0
-      });
-      pc.tokens += t; pc.cost += cst; pc.messages += msg;
-      addUnpricedTokens(pc, { tokens: t, unpricedTokens: unpriced });
-      if (cacheRead > 0) pc.cacheReadTokens = num(pc.cacheReadTokens) + cacheRead;
-      if (cacheWrite > 0) pc.cacheWriteTokens = num(pc.cacheWriteTokens) + cacheWrite;
-      if (output > 0) pc.outputTokens = num(pc.outputTokens) + output;
-      pc.unclassifiedTokens += unclassified;
-      const pm = perModel[model] || (perModel[model] = {
-        tokens: 0, cost: 0, unclassifiedTokens: 0
-      });
-      pm.tokens += t; pm.cost += cst;
-      addUnpricedTokens(pm, { tokens: t, unpricedTokens: unpriced });
-      if (cacheRead > 0) pm.cacheReadTokens = num(pm.cacheReadTokens) + cacheRead;
-      if (cacheWrite > 0) pm.cacheWriteTokens = num(pm.cacheWriteTokens) + cacheWrite;
-      if (output > 0) pm.outputTokens = num(pm.outputTokens) + output;
-      pm.unclassifiedTokens += unclassified;
+      const models = bucket(perClientModels, client);
+      const usage = { tokens: t, cost: cst, messages: msg, unpricedTokens: unpriced,
+        cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, outputTokens: output, unclassifiedTokens: unclassified };
+      addDailyUsage(bucket(perClient, client), usage);
+      addDailyUsage(bucket(perModel, model), usage);
+      addDailyUsage(bucket(models, model), usage);
     }
+    const summary = normalizeTokscaleModelComponentSummary(row.tokenComponentSummary, clientRows);
     const componentSummary = applyComponentSummary(
-      normalizeTokscaleModelComponentSummary(row.tokenComponentSummary, clientRows),
+      summary,
       tokens,
       perClient,
       perModel
     );
     if (componentSummary) {
+      // A marginal bucket describes a pair only when the opposite key is unique.
+      const owners = new Map();
+      for (const models of Object.values(perClientModels)) {
+        for (const model of Object.keys(models)) owners.set(model, (owners.get(model) || 0) + 1);
+      }
+      for (const [client, models] of Object.entries(perClientModels)) {
+        const single = Object.keys(models).length === 1;
+        for (const [model, pair] of Object.entries(models)) {
+          if (pair.unclassifiedTokens !== pair.tokens) continue;
+          const components = single && summary.perClient?.[client] ? componentSummary.clients[client]
+            : owners.get(model) === 1 && summary.perModel?.[model] ? componentSummary.models[model] : null;
+          if (!components) {
+            // Exact summaries omit all-zero buckets (input only).
+            if (summary.tokenComponentsAvailable === true && (single || owners.get(model) === 1)) {
+              pair.unclassifiedTokens = 0;
+            }
+            continue;
+          }
+          pair.unclassifiedTokens = components.unclassifiedTokens;
+          for (const key of COMPONENT_KEYS) if (components[key] > 0) pair[key] = components[key];
+        }
+      }
       cacheReadTokens = componentSummary.totals.cacheReadTokens;
       cacheWriteTokens = componentSummary.totals.cacheWriteTokens;
       outputTokens = componentSummary.totals.outputTokens;
@@ -295,7 +309,8 @@ function parseGraphResult(raw) {
       tokenComponentsAvailable,
       activeTimeMs: num(row.activeTimeMs ?? row.active_time_ms),
       perClient,
-      perModel
+      perModel,
+      perClientModels
     });
   }
   const timeMetrics = normalizeTimeMetrics(raw?.timeMetrics ?? raw?.time_metrics);
@@ -371,38 +386,53 @@ function computeStreaks(days, todayKey) {
   return { currentStreak, longestStreak };
 }
 
+const COMPONENT_KEYS = ['cacheReadTokens', 'cacheWriteTokens', 'outputTokens'];
+
+function bucket(map, key) {
+  if (!Object.hasOwn(map, key)) Object.defineProperty(map, key, { value: {}, enumerable: true, writable: true, configurable: true });
+  return map[key];
+}
+
+function addDailyUsage(target, value, trackUnclassified = true, includeMessages = true) {
+  target.tokens = num(target.tokens) + num(value.tokens);
+  target.cost = num(target.cost) + num(value.cost);
+  if (includeMessages) target.messages = num(target.messages) + num(value.messages);
+  addUnpricedTokens(target, value);
+  if (!trackUnclassified) return;
+  for (const key of COMPONENT_KEYS) {
+    if (num(value[key]) > 0) target[key] = num(target[key]) + num(value[key]);
+  }
+  // Explicit zero distinguishes classified input from unknown usage on repeated merges.
+  target.unclassifiedTokens = num(target.unclassifiedTokens) + unclassifiedTokensFor(value);
+}
+
 function addPerClient(target, source, includeTokenComponents = false) {
   for (const [rawClient, v] of Object.entries(source || {})) {
     const client = normalizeTokscaleClientName(rawClient) || rawClient;
-    const t = target[client] || (target[client] = { tokens: 0, cost: 0, messages: 0 });
-    t.tokens += num(v.tokens); t.cost += num(v.cost); t.messages += num(v.messages);
-    addUnpricedTokens(t, v);
-    if (includeTokenComponents) {
-      if (num(v.cacheReadTokens) > 0) t.cacheReadTokens = num(t.cacheReadTokens) + num(v.cacheReadTokens);
-      if (num(v.cacheWriteTokens) > 0) t.cacheWriteTokens = num(t.cacheWriteTokens) + num(v.cacheWriteTokens);
-      if (num(v.outputTokens) > 0) t.outputTokens = num(t.outputTokens) + num(v.outputTokens);
-      const unclassifiedTokens = unclassifiedTokensFor(v);
-      // Keep explicit zero provenance through repeated merges, just as for models.
-      t.unclassifiedTokens = num(t.unclassifiedTokens) + unclassifiedTokens;
-    }
+    addDailyUsage(bucket(target, client), v, includeTokenComponents);
   }
 }
 
 function addPerModel(target, source, includeTokenComponents = false) {
   for (const [model, v] of Object.entries(source || {})) {
-    const t = target[model] || (target[model] = { tokens: 0, cost: 0 });
-    t.tokens += num(v.tokens); t.cost += num(v.cost);
-    addUnpricedTokens(t, v);
-    if (includeTokenComponents) {
-      if (num(v.cacheReadTokens) > 0) t.cacheReadTokens = num(t.cacheReadTokens) + num(v.cacheReadTokens);
-      if (num(v.cacheWriteTokens) > 0) t.cacheWriteTokens = num(t.cacheWriteTokens) + num(v.cacheWriteTokens);
-      if (num(v.outputTokens) > 0) t.outputTokens = num(t.outputTokens) + num(v.outputTokens);
-      const unclassifiedTokens = unclassifiedTokensFor(v);
-      // Zero is provenance: it distinguishes a known input remainder from an
-      // unknown one when another model makes the merged day inexact.
-      t.unclassifiedTokens = num(t.unclassifiedTokens) + unclassifiedTokens;
+    const t = bucket(target, model);
+    addDailyUsage(t, v, includeTokenComponents, includeTokenComponents && v.messages != null);
+  }
+}
+
+function addPerClientModels(target, source, trackUnclassified) {
+  let tokens = 0;
+  for (const [rawClient, models] of Object.entries(source)) {
+    if (!models || typeof models !== 'object') return null;
+    const client = normalizeTokscaleClientName(rawClient) || rawClient;
+    const group = bucket(target, client);
+    for (const [model, value] of Object.entries(models)) {
+      if (!value || typeof value !== 'object') return null;
+      tokens += num(value.tokens);
+      addDailyUsage(bucket(group, model), value, trackUnclassified);
     }
   }
+  return tokens;
 }
 
 function unclassifiedTokensFor(value) {
@@ -520,6 +550,7 @@ function normalizeHistory(graphData, options = {}) {
 
 function mergeDailyMaps(histories) {
   const byDate = new Map();
+  const incompletePairs = new Set();
   for (const h of histories) {
     for (const d of (h && Array.isArray(h.daily) ? h.daily : [])) {
       const cur = byDate.get(d.date)
@@ -538,6 +569,12 @@ function mergeDailyMaps(histories) {
       cur.tokenComponentsAvailable = cur.tokenComponentsAvailable && d.tokenComponentsAvailable === true;
       addPerClient(cur.perClient, d.perClient, true);
       addPerModel(cur.perModel, d.perModel, true);
+      const pairTokens = d.perClientModels && !incompletePairs.has(d.date)
+        ? addPerClientModels(cur.perClientModels ||= {}, d.perClientModels, true) : 0;
+      if (pairTokens !== num(d.tokens)) {
+        incompletePairs.add(d.date);
+        delete cur.perClientModels;
+      }
       byDate.set(d.date, cur);
     }
   }
