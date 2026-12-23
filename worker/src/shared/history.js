@@ -468,6 +468,17 @@ function addPerClientModels(target, source, trackUnclassified) {
   return tokens;
 }
 
+const incompleteDailyPairs = new WeakSet();
+
+function mergeDailyPairs(cur, d) {
+  const pairTokens = d.perClientModels && !incompleteDailyPairs.has(cur)
+    ? addPerClientModels(cur.perClientModels ||= {}, d.perClientModels, true) : 0;
+  if (pairTokens !== num(d.tokens)) {
+    incompleteDailyPairs.add(cur);
+    delete cur.perClientModels;
+  }
+}
+
 function unclassifiedTokensFor(value) {
   if (!value || typeof value !== 'object') return 0;
   if (Object.prototype.hasOwnProperty.call(value, 'unclassifiedTokens')) {
@@ -583,7 +594,6 @@ function normalizeHistory(graphData, options = {}) {
 
 function mergeDailyMaps(histories) {
   const byDate = new Map();
-  const incompletePairs = new Set();
   for (const h of histories) {
     for (const d of (h && Array.isArray(h.daily) ? h.daily : [])) {
       const cur = byDate.get(d.date)
@@ -600,14 +610,9 @@ function mergeDailyMaps(histories) {
       cur.outputTokens += num(d.outputTokens);
       cur.unclassifiedTokens += unclassifiedTokensFor(d);
       cur.tokenComponentsAvailable = cur.tokenComponentsAvailable && d.tokenComponentsAvailable === true;
+      mergeDailyPairs(cur, d);
       addPerClient(cur.perClient, d.perClient, true);
       addPerModel(cur.perModel, d.perModel, true);
-      const pairTokens = d.perClientModels && !incompletePairs.has(d.date)
-        ? addPerClientModels(cur.perClientModels ||= {}, d.perClientModels, true) : 0;
-      if (pairTokens !== num(d.tokens)) {
-        incompletePairs.add(d.date);
-        delete cur.perClientModels;
-      }
       byDate.set(d.date, cur);
     }
   }
