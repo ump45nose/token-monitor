@@ -202,27 +202,39 @@ function createClaudeAttributionIndex(options) {
     }
   }
 
-  /** @param {string} id */
-  function readSession(id) {
+  /** @param {string} id @param {Set<string>} [excluded] */
+  function readSession(id, excluded) {
     const parent = parents.get(id);
     let variant = desktop.classify(id) || (parent && desktop.classify(parent));
     const group = paths.get(id);
     const messages = new Map();
+    const files = [];
     for (const [file, owner] of group || []) {
+      const fileId = path.basename(file, '.jsonl');
+      if (fileId !== id && excluded?.has(fileId)) continue;
+      files.push([file, owner]);
+    }
+    for (const [file, owner] of files) {
       const data = transcript(file, calendar);
       if (!data) continue;
       variant ||= data.variant || owner;
-      if (group.size === 1) return { variant, messages: data.messages };
+      if (files.length === 1) return { variant, messages: data.messages };
       for (const [key, item] of data.messages) mergeMessage(messages, key, item);
     }
     return { variant, messages };
   }
 
-  /** @param {string} id */
-  function session(id) {
-    if (sessions.has(id)) return sessions.get(id);
+  /** @param {string} id @param {Set<string>} [excluded] */
+  function session(id, excluded) {
     discover();
-    const { variant, messages } = readSession(id);
+    const group = paths.get(id);
+    const hasExcludedChild = Boolean(excluded?.size && group && group.size > 1
+      && [...group.keys()].some(file => {
+        const fileId = path.basename(file, '.jsonl');
+        return fileId !== id && excluded.has(fileId);
+      }));
+    if (!hasExcludedChild && sessions.has(id)) return sessions.get(id);
+    const { variant, messages } = readSession(id, hasExcludedChild ? excluded : undefined);
     const totals = new Map();
     for (const item of messages.values()) {
       const key = JSON.stringify([item.date, item.model, item.official]);
@@ -231,7 +243,7 @@ function createClaudeAttributionIndex(options) {
       totals.set(key, bucket);
     }
     const result = { variant, rows: [...totals.values()] };
-    sessions.set(id, result);
+    if (!hasExcludedChild) sessions.set(id, result);
     return result;
   }
 
@@ -377,12 +389,18 @@ function applyClaudeAttribution(json, clientsCsv, options = {}) {
   if (!policy || !json) return result;
   const targets = new Map();
   const partition = ['claude', PROXY, DESKTOP_CLIENT].find(c => policy.requested.has(c));
+  const presentIds = new Set(
+    (Array.isArray(json.entries) ? json.entries : [])
+      .filter((/** @type {Row} */ row) => row?.client === 'claude')
+      .map(sessionId)
+      .filter(Boolean)
+  );
   /** @param {Row} row */
   const route = (row) => {
     const id = sessionId(row);
     const model = modelKey(row);
     if (!policy.derived && !prefixTarget(model)) return [row];
-    const { variant, rows } = policy.index.session(id);
+    const { variant, rows } = policy.index.session(id, presentIds);
     const shares = new Map();
     for (const item of rows) {
       if (item.model !== model || (item.date && (item.date < options.since || item.date > options.until))) continue;
@@ -429,17 +447,18 @@ function applyClaudeAttributionToGraph(graph, clientsCsv, options = {}) {
       const localTotal = tokenTotal(local);
       const tokens = row.tokens || row;
       const rowTotal = tokenTotal(tokens);
-      if (prefix || (rowTotal > 0 && localTotal >= rowTotal * 0.95)) {
+      if (rowTotal > 0 && localTotal >= rowTotal) {
         options.claudeHistoryEvidence?.add(day.date + ':' + model);
       } else if (localTotal && rowTotal) {
         // A cached scanner row can outlive part of its source. Leave unknown
-        // components with Claude and never mutate the shared transcript index.
+        // components with the default bucket and never confirm partial evidence.
+        const fallback = prefix || 'claude';
         const remainder = Object.fromEntries(tokenFields.map(key => [key, Math.max(0, (tokens[key] || 0) - local[key])]));
         remainder.messages = Math.max(0, (row.messages || 0) - local.messages);
         remainder.cacheWrite5m = remainder.cacheWrite;
         shares = new Map(shares);
-        shares.set('claude', { ...shares.get('claude') });
-        add(shares, 'claude', remainder);
+        shares.set(fallback, { ...shares.get(fallback) });
+        add(shares, fallback, remainder);
       }
       return policy.assign(row, shares, prefix || 'claude');
     });

@@ -240,6 +240,54 @@ test('lost transcripts leave a Claude remainder and cannot overwrite healed day 
   assert.deepEqual(captureDailyHistoryArchive(known, daily, opts).days[day], known.days[day]);
 });
 
+test('even small transcript loss or prefixed Desktop loss never overwrites healed history', t => {
+  const { write, options } = fixture(t);
+  write('proxy', event('p', 29));
+  write('desk', event('d', 1, { entrypoint: 'claude-desktop' }));
+  const routed = event('k', 5);
+  routed.message.model = 'kiro/x';
+  const deskRouted = event('dk', 25, { entrypoint: 'claude-desktop' });
+  deskRouted.message.model = 'kiro/x';
+  write('kproxy', routed);
+  write('kdesk', deskRouted);
+  const scan = () => {
+    const daily = graph(graphRow('claude', model, 30), graphRow('claude', 'kiro/x', 30));
+    const claudeHistoryEvidence = new Set();
+    applyClaudeAttributionToGraph(daily, clients, { ...options, claudeHistoryEvidence });
+    return { daily, opts: { claudeHistoryEvidence, reconcileClaudeHistory: true } };
+  };
+  const initial = scan();
+  assert.equal(initial.opts.claudeHistoryEvidence.size, 2);
+  const healed = captureDailyHistoryArchive({}, initial.daily, initial.opts);
+  fs.unlinkSync(path.join(options.homeDir, '.claude/projects/test/desk.jsonl'));
+  fs.unlinkSync(path.join(options.homeDir, '.claude/projects/test/kdesk.jsonl'));
+  const partial = scan();
+  assert.equal(partial.opts.claudeHistoryEvidence.size, 0);
+  assert.deepEqual(captureDailyHistoryArchive(healed, partial.daily, partial.opts).days[day], healed.days[day]);
+});
+
+test('standalone subagent rows reported separately by scanner do not skew parent attribution', t => {
+  const { write, options } = fixture(t);
+  fs.mkdirSync(path.join(options.homeDir, '.claude/projects/test/parent/subagents'), { recursive: true });
+  write('parent', event('p', 10, { requestId: 'req_01a' }));
+  const routed = event('c', 30);
+  routed.message.model = 'kiro/' + model;
+  write('parent/subagents/agent-child', event('b', 40), routed);
+  const json = {
+    entries: [
+      entry('parent', model, 10),
+      entry('agent-child', model, 40),
+      entry('agent-child', 'kiro/' + model, 30)
+    ]
+  };
+  applyClaudeDesktopSplit(json, clients, options);
+  assert.deepEqual(json.entries.map(r => [r.sessionId, r.client, r.input]), [
+    ['parent', 'claude', 10],
+    ['agent-child', 'claude-proxy', 40],
+    ['agent-child', 'kiro', 30]
+  ]);
+});
+
 test('model rates distinguish cache lifetimes, and split counters conserve scanner totals', t => {
   const { write, options } = fixture(t);
   write('s', event('a', 0, { requestId: 'req_01a' }, { cache_read_input_tokens: 100, cache_creation_input_tokens: 4 }),

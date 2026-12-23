@@ -440,6 +440,7 @@ function claudeGroups(observations) {
 function reconcileClaudeDay(day, scanned, evidence) {
   const previous = claudeGroups(day.observations);
   let replaced = false;
+  let mutated = false;
   for (const [model, rows] of scanned) {
     const old = previous.get(model) || [];
     const confirmed = !evidence || evidence.has(day.date + ':' + model);
@@ -449,7 +450,12 @@ function reconcileClaudeDay(day, scanned, evidence) {
     if (observationTotals(rows).tokens < observationTotals(old).tokens) continue;
     for (const [key] of old) delete day.observations[key];
     for (const [key, row] of rows) day.observations[key] = row;
+    mutated = true;
     replaced ||= confirmed;
+  }
+  if (mutated) {
+    // The old per-client component totals no longer describe this distribution.
+    delete day.componentSummary;
   }
   if (replaced) {
     // Healing Claude cannot establish separate Pi/OMP provenance.
@@ -457,8 +463,6 @@ function reconcileClaudeDay(day, scanned, evidence) {
       day.mergedPi = true;
     }
     day.clientIdentityGeneration = CLIENT_IDENTITY_GENERATION;
-    // The old per-client component totals no longer describe this distribution.
-    delete day.componentSummary;
   }
 }
 
