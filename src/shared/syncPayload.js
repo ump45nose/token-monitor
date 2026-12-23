@@ -59,9 +59,14 @@ function conflictingMargins(row) {
   if (!row.perClientModels || !row.perClient || !row.perModel) return false;
   const clients = Object.values(row.perClient);
   const models = Object.values(row.perModel);
+  const pairs = Object.values(row.perClientModels).flatMap(group => Object.values(group || {}));
   return ['cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'unclassifiedTokens'].some(key => {
     const sum = (total, entry) => total + (entry[key] ?? 0);
-    return clients.reduce(sum, 0) !== models.reduce(sum, 0);
+    const dayValue = row[key] ?? 0;
+    const clientTotal = clients.reduce(sum, 0);
+    const modelTotal = models.reduce(sum, 0);
+    const pairTotal = pairs.reduce(sum, 0);
+    return dayValue !== clientTotal || dayValue !== modelTotal || dayValue !== pairTotal;
   });
 }
 

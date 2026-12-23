@@ -777,3 +777,25 @@ test('upload trims both pair and margin components on the same dates before merg
   }
   assert.equal(cell.cacheReadTokens, 3);
 });
+
+test('upload strips day components when day totals disagree with matching client/model/pair sums', () => {
+  const { mergeHistories } = require('../../src/shared/history');
+  const cell = { tokens: 100, cost: 1, messages: 1, unclassifiedTokens: 100 };
+  const daily = [{
+    date: '2026-10-11',
+    tokens: 100,
+    cost: 1,
+    messages: 1,
+    unclassifiedTokens: 16,
+    perClient: { a: cell },
+    perModel: { x: cell },
+    perClientModels: { a: { x: cell } }
+  }];
+  const { body } = serializeSyncPayload({ history: { daily } });
+  const merged = mergeHistories([JSON.parse(body).history], { todayKey: '2026-10-11' });
+  const day = merged.daily[0];
+  assert.equal(day.unclassifiedTokens, 100);
+  assert.equal(day.perClient.a.unclassifiedTokens, 100);
+  assert.equal(day.perModel.x.unclassifiedTokens, 100);
+  assert.equal(day.perClientModels.a.x.unclassifiedTokens, 100);
+});
