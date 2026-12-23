@@ -12,4 +12,5 @@ fix/headless-daily-session-sync         # headless collectors publish daily sess
 fix/history-summary-metrics             # preserve daily speed, session identities and cache counters
 vincent/magpie-usage                    # PR #1936 (fork pin until Javis603/tokscale#59 ships)
 feat/claude-proxy-and-desktop-history   # issue #32: split daily claude-desktop history and route proxy usage
+feat/daily-client-models                # issue #34: expose daily perClientModels breakdown
 vincent/plugin-limits-hub-sync          # sync plugin limits across devices via Hub and iCloud

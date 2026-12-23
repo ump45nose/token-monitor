@@ -747,3 +747,58 @@ test('new daily totals never evict legacy detail that already fits the sync budg
   assert.equal(reduced.payload.history.summary.activeDaysComplete, false);
   assert.equal(reduced.payload.allTimeProjectsOmitted, true, 'legacy reduction still applies when necessary');
 });
+
+test('daily pairs survive upload and are omitted atomically under budget pressure', () => {
+  const perClientModels = { claude: { opus: { tokens: 10, cacheReadTokens: 3, unclassifiedTokens: 0 } } };
+  const history = { daily: [{ date: '2026-07-18', tokens: 10, perClientModels }], dailyTotals: [{ date: '2026-07-18', tokens: 10 }] };
+  const full = serializeSyncPayload({ history });
+  assert.deepEqual(full.payload.history.daily[0].perClientModels, perClientModels);
+  const small = serializeSyncPayload({ history }, { maxBytes: full.bytes - 1 });
+  assert.equal(Object.hasOwn(small.payload.history.daily[0], 'perClientModels'), false);
+  assert.deepEqual(small.payload.history.dailyTotals, history.dailyTotals);
+  assert.deepEqual(history.daily[0].perClientModels, perClientModels);
+});
+
+test('upload trims both pair and margin components on the same dates before merging', () => {
+  const { mergeHistories } = require('../../src/shared/history');
+  const cell = { tokens: 10, cost: 1, messages: 2, cacheReadTokens: 3, cacheWriteTokens: 1,
+    outputTokens: 2, unclassifiedTokens: 1 };
+  const daily = ['2026-11-01', '2026-11-02', '2026-12-01'].map(date => ({
+    date, ...cell, perClient: { a: cell }, perModel: { x: cell }, perClientModels: { a: { x: cell } }
+  }));
+  daily[2].perModel.x = { ...cell, unclassifiedTokens: 2 };
+  for (const omitHistoryTokenComponents of [false, true]) {
+    const { body } = serializeSyncPayload({ history: { daily } }, { omitHistoryTokenComponents });
+    const merged = mergeHistories([JSON.parse(body).history], { todayKey: '2026-12-01' });
+    assert.equal(merged.daily.length, 3);
+    for (const day of merged.daily) {
+      const pair = day.perClientModels.a.x;
+      assert.deepEqual(pair, day.perClient.a);
+      assert.deepEqual(pair, day.perModel.x);
+      assert.equal(pair.unclassifiedTokens, !omitHistoryTokenComponents && day.date === '2026-11-02' ? 1 : 10);
+    }
+  }
+  assert.equal(cell.cacheReadTokens, 3);
+});
+
+test('upload strips day components when day totals disagree with matching client/model/pair sums', () => {
+  const { mergeHistories } = require('../../src/shared/history');
+  const cell = { tokens: 100, cost: 1, messages: 1, unclassifiedTokens: 100 };
+  const daily = [{
+    date: '2026-10-11',
+    tokens: 100,
+    cost: 1,
+    messages: 1,
+    unclassifiedTokens: 16,
+    perClient: { a: cell },
+    perModel: { x: cell },
+    perClientModels: { a: { x: cell } }
+  }];
+  const { body } = serializeSyncPayload({ history: { daily } });
+  const merged = mergeHistories([JSON.parse(body).history], { todayKey: '2026-10-11' });
+  const day = merged.daily[0];
+  assert.equal(day.unclassifiedTokens, 100);
+  assert.equal(day.perClient.a.unclassifiedTokens, 100);
+  assert.equal(day.perModel.x.unclassifiedTokens, 100);
+  assert.equal(day.perClientModels.a.x.unclassifiedTokens, 100);
+});
