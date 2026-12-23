@@ -27,7 +27,7 @@ const CUSTOM_SCAN_PATH_LIMIT_ERRORS = Object.freeze({
 // Goose selects one database from its fixed/env candidates; extra directories
 // are ignored by the pinned scanner. Proma never offered extra roots while it
 // was fork-only; offering them is a separate feature from moving its parser
-// upstream, so they stay hidden. Derived rows (claude-desktop) are split out
+// upstream, so they stay hidden. Derived rows (claude-desktop and claude-proxy) are split out
 // of their parent's scan and have no tokscale roots of their own; extra roots
 // belong on the parent.
 const UNSUPPORTED_CUSTOM_SCAN_CLIENTS = new Set([

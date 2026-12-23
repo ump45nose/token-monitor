@@ -7,6 +7,7 @@ const { PERIODS, mergePeriods, normalizeClientName, normalizePeriod } = require(
 const { isSessionReasoningEffortClient } = require('../sessionLive');
 const {
   archivedSessionInput,
+  excludeLiveClaudeRoutes,
   cloneJson,
   hasSummaryPeriod,
   localDay,
@@ -19,6 +20,7 @@ const {
 const { readJson, sharedDataDir, writeJsonAtomic } = require('../config');
 const { filterReasonixSyntheticSessions, isReasonixSyntheticSession } = require('../providers/reasonix/sessionGuard');
 const { isForkEraPromaSession } = require('../providers/proma/sessionGuard');
+const { prefixTarget } = require('../providers/claude/modelRoutes');
 const { CLIENT_IDENTITY_GENERATION, isPreSplitEntry, splitClientIdFor } = require('../clientIdentitySplits');
 const { resolveOmpForkParents } = require('../providers/omp/archiveReconciliation');
 const {
@@ -365,7 +367,7 @@ function updateSessionUsageArchive(existingArchive, deviceRecord, capturedAt = n
       if (Number.isFinite(retainedCaptureTime) && retainedCaptureTime > captureTime) continue;
       // A live all-time observation replaces the old identity's complete usage.
       // A Today-only observation must not relabel retained broader periods.
-      if (periodName === 'allTime' && entry.client === 'pi' && isPreSplitEntry(entry)) {
+      if (periodName === 'allTime' && ['pi', 'claude'].includes(entry.client) && isPreSplitEntry(entry)) {
         entry.clientIdentityGeneration = CLIENT_IDENTITY_GENERATION;
         if (entry.supersededBy?.startsWith('omp:')) delete entry.supersededBy;
         changedKeys.add(archiveKey);
@@ -586,7 +588,14 @@ function isLiveUnderSplitId(period, entry, session) {
   if (!split) return false;
   const sessionId = String(session?.sessionId || entry?.sessionId || '').trim();
   if (!sessionId) return false;
-  return Boolean(period?.sessions?.[`${split}:${sessionId}`]);
+  if (period?.sessions?.[`${split}:${sessionId}`]) return true;
+  if (session.client !== 'claude' || !isPreSplitEntry(entry)) return false;
+  // A post-split mixed session legitimately has multiple retained rows.
+  if (period.sessions?.[`claude-proxy:${sessionId}`]) return true;
+  return Object.keys(session.models || {}).some(model => {
+    const target = prefixTarget(model);
+    return target && period.sessions?.[`${target}:${sessionId}`]?.models?.[model];
+  });
 }
 
 function shouldApplyPeriod(periodName, entry, todayKey, monthKey) {
@@ -679,8 +688,10 @@ function selectRetainedRow(retainedRows, row) {
 function replayRetainedRows(retainedRows, forkParents, shareSessions = false) {
   const supersededRows = [];
   const mergedRows = [];
-  for (const { period, key: archiveKey, entry, session } of retainedRows.values()) {
-    if (!hasSessionUsage(session)) continue;
+  for (const { period, key: archiveKey, entry, session: archived } of retainedRows.values()) {
+    if (!hasSessionUsage(archived)) continue;
+    const session = excludeLiveClaudeRoutes(archived, period.sessions);
+    if (!session) continue;
     // A row keyed under a merged id replays only after every other row: an
     // archived split-id copy of the same session is the same usage twice, and
     // the merged row can only see that overlap once the split row is already

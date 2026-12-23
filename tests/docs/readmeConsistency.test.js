@@ -54,6 +54,7 @@ const supportedToolIds = (text, file) => text
 const supportedToolOrder = [
   'Claude Code',
   'Claude Desktop',
+  'Claude Proxy',
   'Codex',
   'OpenCode',
   'Hermes Agent',
@@ -115,6 +116,7 @@ const supportedToolOrder = [
 const supportedToolIdOrder = [
   'claude',
   'claude-desktop',
+  'claude-proxy',
   'codex',
   'opencode',
   'hermes-agent',
