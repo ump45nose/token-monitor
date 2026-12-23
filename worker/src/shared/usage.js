@@ -294,6 +294,7 @@ function normalizeClientName(value) {
   // tokscale itself never emits it, but the relabelled rows and every stored
   // record must keep it as a fixed point rather than folding back to claude.
   if (/^claude[\s_-]*desktop$/.test(raw)) return 'claude-desktop';
+  if (/^claude[\s_-]*proxy$/.test(raw)) return 'claude-proxy';
   if (raw.includes('claude')) return 'claude';
   if (raw.includes('codex')) return 'codex';
   if (raw.includes('hermes')) return 'hermes';
@@ -1398,7 +1399,7 @@ function extractUsageBundleFromTokscale(json, options = {}) {
   const byClient = Object.create(null);
   for (const row of rows) {
     const client = detectClient(row);
-    const partitionKey = client || UNATTRIBUTED_USAGE_CLIENT;
+    const partitionKey = options.sourcePartitions?.get(row) || client || UNATTRIBUTED_USAGE_CLIENT;
     if (!byClient[partitionKey]) byClient[partitionKey] = emptyPeriod();
     addUsageRowToPeriod(byClient[partitionKey], row, client);
     addUsageRowToPeriod(period, row, client);

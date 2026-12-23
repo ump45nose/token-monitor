@@ -37,11 +37,16 @@ const CLIENT_IDENTITY_SPLITS = Object.freeze([
     merged: 'claude',
     split: 'claude-desktop',
     generation: 3
+  }),
+  Object.freeze({
+    merged: 'claude',
+    split: 'claude-proxy',
+    generation: 4
   })
 ]);
 
 const SPLIT_TO_MERGED = new Map(CLIENT_IDENTITY_SPLITS.map(({ merged, split }) => [split, merged]));
-const MERGED_TO_SPLIT = new Map(CLIENT_IDENTITY_SPLITS.map(({ merged, split }) => [merged, split]));
+
 
 // The client-identity generation an archive entry was written under.
 //
@@ -71,11 +76,10 @@ function mergedClientIdFor(value) {
   return raw ? SPLIT_TO_MERGED.get(raw) || null : null;
 }
 
-// The id a merged client rows are recorded under now, or null when the client
-// never split.
+// Historical callers ask for the first split. A merged client can have several.
 function splitClientIdFor(value) {
   const raw = String(value || '').trim().toLowerCase();
-  return raw ? MERGED_TO_SPLIT.get(raw) || null : null;
+  return CLIENT_IDENTITY_SPLITS.find(({ merged }) => merged === raw)?.split || null;
 }
 
 // Add a split client to the tracked CSV when its merged parent is already

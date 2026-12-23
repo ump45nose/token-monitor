@@ -263,6 +263,7 @@ const SESSION_METADATA_RESOLVERS = new Map([
   // Desktop-started sessions are ordinary Claude Code transcripts relabelled
   // onto the derived row (providers/claude/desktopSessions.js).
   ['claude-desktop', { resolve: claudeSessionMetadata.resolveSessionMetadata, retryAfterTimestampFallback: true }],
+  ['claude-proxy', { resolve: claudeSessionMetadata.resolveSessionMetadata, retryAfterTimestampFallback: true }],
   ['codebuddy', { resolve: codebuddySession.resolveSessionMetadata, retryAfterTimestampFallback: true }],
   ['codex', { resolve: codexSession.resolveSessionMetadata, retryAfterTimestampFallback: true }],
   ['cursor', { resolve: cursorSessionMetadata.resolveSessionMetadata, retryAfterTimestampFallback: true }],

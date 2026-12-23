@@ -12,6 +12,8 @@ const {
   CLIENT_IDENTITY_GENERATION, CLIENT_IDENTITY_SPLITS, isPreSplitEntry
 } = require('./clientIdentitySplits');
 
+const { prefixTarget, normalizeClaudeModel } = require('./providers/claude/modelRoutes');
+
 const ARCHIVE_VERSION = 1;
 const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -195,6 +197,7 @@ function normalizeDay(value, fallbackDate = '') {
     // Provenance travels with the day. An archive written before the split has
     // no marker, which is what makes it recognizable as merged-era; a day this
     // version writes carries the current generation and is taken at face value.
+    ...(value?.mergedPi ? { mergedPi: true } : {}),
     ...(value?.clientIdentityGeneration !== undefined
       ? { clientIdentityGeneration: num(value.clientIdentityGeneration) }
       : {}),
@@ -286,6 +289,8 @@ function foldClientForDate(client, date, options = {}) {
     if (splitDef.split === 'claude-desktop' && options.claudeDesktopSplitEnabled === false) {
       return splitDef.merged;
     }
+    if (options.reconcileClaudeHistory && splitDef.merged === 'claude') return client;
+    if (day?.mergedPi && client === 'omp') return 'pi';
     if (!day || !isPreSplitEntry(day, splitDef)) continue;
     return splitDef.merged;
   }
@@ -417,6 +422,46 @@ function reconcileQoderLiveDay(liveDay, scanned) {
   };
 }
 
+// A model can move between billing clients on the same day. Compare the
+// whole distribution before applying per-key maxima. A partial scan must
+// neither erase retained usage nor add its split rows beside the old total.
+function claudeGroups(observations) {
+  const groups = new Map();
+  for (const [key, row] of Object.entries(observations)) {
+    const model = normalizeClaudeModel(row.modelId);
+    if (!['claude', 'claude-desktop', 'claude-proxy'].includes(row.client)
+      && prefixTarget(model) !== row.client) continue;
+    if (!groups.has(model)) groups.set(model, []);
+    groups.get(model).push([key, row]);
+  }
+  return groups;
+}
+
+function reconcileClaudeDay(day, scanned, evidence) {
+  const previous = claudeGroups(day.observations);
+  let replaced = false;
+  for (const [model, rows] of scanned) {
+    const old = previous.get(model) || [];
+    const confirmed = !evidence || evidence.has(day.date + ':' + model);
+    // Tokscale can retain a cached total after its transcript disappears.
+    // That fallback is not evidence against a previously observed split.
+    if (!confirmed && old.some(([, row]) => row.client !== 'claude')) continue;
+    if (observationTotals(rows).tokens < observationTotals(old).tokens) continue;
+    for (const [key] of old) delete day.observations[key];
+    for (const [key, row] of rows) day.observations[key] = row;
+    replaced ||= confirmed;
+  }
+  if (replaced) {
+    // Healing Claude cannot establish separate Pi/OMP provenance.
+    if (!(day.clientIdentityGeneration >= 2) && Object.values(day.observations).some(row => row.client === 'pi')) {
+      day.mergedPi = true;
+    }
+    day.clientIdentityGeneration = CLIENT_IDENTITY_GENERATION;
+    // The old per-client component totals no longer describe this distribution.
+    delete day.componentSummary;
+  }
+}
+
 function captureDailyHistoryArchive(existingArchive, graphs, options = {}) {
   if (options.timeZone) {
     return captureCalendar(existingArchive, options, (scope, since, archive) => {
@@ -446,7 +491,7 @@ function captureDailyHistoryArchive(existingArchive, graphs, options = {}) {
   }
   const todayKey = String(options.todayKey || '').slice(0, 10);
   const hasTodayKey = DAY_KEY_RE.test(todayKey);
-  const incomingDays = observationsFromGraphs(graphs, { archive, claudeDesktopSplitEnabled: options.claudeDesktopSplitEnabled });
+  const incomingDays = observationsFromGraphs(graphs, { ...options, archive });
   // A failed/empty graph did not confirm any current prices. Keep the old
   // revision so a later successful scan still reconciles retained live costs.
   if (incomingDays.size > 0 && typeof options.pricingRevision === 'string') archive.pricingRevision = options.pricingRevision;
@@ -469,12 +514,22 @@ function captureDailyHistoryArchive(existingArchive, graphs, options = {}) {
     const next = {
       date,
       activeTimeMs: Math.max(previous.activeTimeMs, incoming.activeTimeMs),
+      ...(previous.mergedPi ? { mergedPi: true } : {}),
       ...(legacy
         ? (Number.isFinite(existingGeneration) ? { clientIdentityGeneration: existingGeneration } : {})
         : { clientIdentityGeneration: CLIENT_IDENTITY_GENERATION }),
       observations: { ...previous.observations }
     };
+    const claude = options.reconcileClaudeHistory && claudeGroups(incoming.observations);
+    const managed = new Set();
+    if (claude?.size) {
+      reconcileClaudeDay(next, claude, options.claudeHistoryEvidence);
+      for (const rows of claude.values()) for (const [key] of rows) managed.add(key);
+      const live = archive.liveDays?.[date];
+      if (live) reconcileClaudeDay(live, claude, options.claudeHistoryEvidence);
+    }
     for (const [key, observation] of Object.entries(incoming.observations)) {
+      if (managed.has(key)) continue;
       if (!(options.reconcileQoderHistory && observation.client === 'qoder')
         && shouldReplaceObservation(previous.observations[key], observation)) {
         next.observations[key] = observation;
@@ -1013,9 +1068,9 @@ function retainDailyHistory(graphs, options = {}) {
     }
   }
   const graph = graphFromDailyHistoryArchive(graphs, next, options);
-  if (options.reconcileQoderHistory && options.onQoderLiveDays) {
+  if ((options.reconcileQoderHistory || options.reconcileClaudeHistory) && options.onReconciledLiveDays) {
     const scope = options.timeZone ? next.calendars?.[options.timeZone] : next;
-    options.onQoderLiveDays(scope?.liveDays || {});
+    options.onReconciledLiveDays(scope?.liveDays || {});
   }
   return graph;
 }

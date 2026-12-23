@@ -15,9 +15,8 @@ const { appVersion } = require('./appVersion');
 const { normalizeClientsCsv } = require('./clientTracking');
 const { DERIVED_CLIENT_PARENTS, FORK_ONLY_CLIENT_IDS } = require('./clientCatalog');
 const {
-  createClaudeDesktopSessionIndex,
-  splitClaudeDesktopRows
-} = require('./providers/claude/desktopSessions');
+  applyClaudeAttribution, applyClaudeAttributionToGraph, createClaudeAttributionIndex
+} = require('./providers/claude/attribution');
 const { canonicalWatchPath, cherryStudioTranscriptRoots, clientSourceRoots, copilotExporterWatch } = require('./clientSources');
 const { clientDiagnosticRoots, clientSourceChecks, visibleDiagnosticRoots } = require('./clientSourceObservations');
 const {
@@ -488,43 +487,7 @@ function tokscaleClientFilter(clients) {
   return ordered.join(',');
 }
 
-// Claude Desktop split (see providers/claude/desktopSessions.js). tokscale
-// reports Desktop's transcripts under `claude`; when the scan asked for the
-// derived `claude-desktop` row, rows of official Desktop sessions move onto it,
-// and when it asked for `claude-desktop` without `claude`, the remaining
-// Claude Code rows are not the user's selection and are dropped. The index is
-// module-level so its directory and per-transcript caches survive ticks.
-let defaultClaudeDesktopSessionIndex = null;
-
-function claudeDesktopSessionIndexFor(options = {}) {
-  if (options.claudeDesktopSessionIndex) return options.claudeDesktopSessionIndex;
-  if (options.homeDir || options.env) {
-    return createClaudeDesktopSessionIndex({ homeDir: options.homeDir, env: options.env });
-  }
-  defaultClaudeDesktopSessionIndex ||= createClaudeDesktopSessionIndex();
-  return defaultClaudeDesktopSessionIndex;
-}
-
-function applyClaudeDesktopSplit(json, clientsCsv, options = {}) {
-  const requested = new Set(normalizeClientsCsv(clientsCsv).split(',').filter(Boolean));
-  if (!requested.has('claude-desktop')) return { moved: 0, dropped: 0 };
-  // Off: behave like upstream — tokscale's `claude` rows stay under `claude`.
-  // When only the derived row is tracked there is no Desktop identity to keep,
-  // so the Claude Code rows are dropped rather than attributed to an unexpected
-  // client. The empty `claude-desktop` partition still gets cleared by the
-  // targeted-watch expansion below.
-  if (options.claudeDesktopSplitEnabled === false) {
-    if (requested.has('claude')) return { moved: 0, dropped: 0 };
-    return splitClaudeDesktopRows(json, { classify: () => null }, { keepClaude: false });
-  }
-  return splitClaudeDesktopRows(json, claudeDesktopSessionIndexFor(options), {
-    keepClaude: requested.has('claude')
-  });
-}
-
-// A watch tick that targets `claude` must rescan `claude-desktop` too (and the
-// reverse): both rows come from one tokscale client, so a scan of either
-// rewrites both, and replacing only one partition would leave the other stale.
+// All siblings share a scanner even if their parent is not tracked.
 function expandDerivedTargets(targets, tracked) {
   const out = [...targets];
   const add = (client) => { if (tracked.has(client) && !out.includes(client)) out.push(client); };
@@ -532,7 +495,7 @@ function expandDerivedTargets(targets, tracked) {
     const parent = DERIVED_CLIENT_PARENTS[client];
     if (parent) add(parent);
     for (const [derived, derivedParent] of Object.entries(DERIVED_CLIENT_PARENTS)) {
-      if (derivedParent === client) add(derived);
+      if (derivedParent === (parent || client)) add(derived);
     }
   }
   return out;
@@ -1216,6 +1179,8 @@ async function collectHistoryOnce(options) {
   let liveHistory = null;
   let liveGraph = null;
   const rawGraphs = [];
+  let reconcileClaudeHistory = false;
+  const claudeHistoryEvidence = new Set();
   const runGraph = options.runGraph || runTokscaleGraph;
   const capDays = Number.isFinite(options.capDays) ? options.capDays : HISTORY_CAP_DAYS;
   const todayKey = options.todayKey || localTodayKey();
@@ -1235,6 +1200,7 @@ async function collectHistoryOnce(options) {
       throwIfAborted(options.signal);
       if (baseline && !Array.isArray(graphJson?.contributions)) throw new Error('Tokscale graph is missing contributions');
       const scopedGraph = scopeGraph(graphJson);
+      reconcileClaudeHistory = applyClaudeAttributionToGraph(scopedGraph, options.trackedClients || clients, { ...options, claudeHistoryEvidence });
       rawGraphs.push(scopedGraph);
       liveGraph = parseGraphResult(scopedGraph);
       liveHistory = normalizeHistory(liveGraph, { capDays, todayKey });
@@ -1302,7 +1268,9 @@ async function collectHistoryOnce(options) {
         todayKey,
         capDays,
         reconcileQoderHistory,
-        onQoderLiveDays: options.onQoderLiveDays,
+        reconcileClaudeHistory,
+        claudeHistoryEvidence,
+        onReconciledLiveDays: options.onReconciledLiveDays,
         writeEnabled: options.dailyHistoryArchiveWriteEnabled
       });
       const parsed = parseGraphResult(scopeGraph(retainedGraph));
@@ -1377,10 +1345,15 @@ async function collectUsageOnce(options) {
   const cursorSnapshot = options.cursorSnapshot;
   const withoutCursor = (value) => normalizeClientsCsv(value).split(',').filter(client => client !== 'cursor').join(',');
   const cursorReports = new WeakMap();
+  // A routed row belongs to its transcript's watch partition, even while its
+  // public client is Kiro etc. Keep native files independently replaceable.
+  const sourcePartitions = new WeakMap();
+  const claudeAttributionIndex = normalizedClients.includes('claude')
+    ? createClaudeAttributionIndex({ ...options, timeZone: periodWindows.timeZone }) : null;
   const extractScanBundle = (json, { partitions = true } = {}) => {
     const cursor = cursorReports.get(json);
-    if (!cursor) return extractUsageBundleFromTokscale(json, { partitions });
-    const native = extractUsageBundleFromTokscale(json.native, { partitions });
+    if (!cursor) return extractUsageBundleFromTokscale(json, { partitions, sourcePartitions });
+    const native = extractUsageBundleFromTokscale(json.native, { partitions, sourcePartitions });
     const remote = extractUsageBundleFromTokscale(cursor, { partitions });
     if (!partitions) return { period: mergePeriods(native.period, remote.period) };
     const byClient = { ...native.byClient };
@@ -1400,7 +1373,11 @@ async function collectUsageOnce(options) {
   }));
   const scanTitleClears = new Set();
   const finishScanJson = (json, period, includesCursor, cursorReport = cursorSnapshot?.[period], splitClients = null) => {
-    if (splitClients) applyClaudeDesktopSplit(json, splitClients, options);
+    if (claudeAttributionIndex && splitClients?.includes('claude')) {
+      const until = period.startsWith('d') ? period.slice(1) : periodWindows.today.key;
+      const since = period === 'month' ? periodWindows.month.key + '-01' : period === 'allTime' ? allTimeSince : until;
+      applyClaudeAttribution(json, normalizedClients, { ...options, claudeAttributionIndex, sourcePartitions, since, until });
+    }
     applyTokscaleSessionMetadata(json, { resolveProjects: projectsEnabled });
     if (period === 'today') {
       for (const session of Array.isArray(json?.sessions) ? json.sessions : []) {
@@ -2151,12 +2128,15 @@ async function collectUsageOnce(options) {
       dailyHistoryArchiveWriteEnabled: options.dailyHistoryArchiveWriteEnabled,
       dailyHistoryArchiveOptions: options.dailyHistoryArchiveOptions,
       dailyHistoryLiveDays,
+      trackedClients: normalizedClients,
+      claudeAttributionIndex,
+      customScanPaths: options.customScanPaths,
       claudeDesktopSplitEnabled: options.claudeDesktopSplitEnabled,
       homeDir: options.homeDir,
       env: options.env || options.sessionMetadataDeps?.env,
       platform: options.platform,
       qoderHistoryChanged: options.qoderHistoryChanged,
-      onQoderLiveDays: options.onQoderLiveDays,
+      onReconciledLiveDays: options.onReconciledLiveDays,
       pricingRevision: options.pricingRevision,
       customPricingActive: options.customPricingActive,
       onHistoryStatus: options.onHistoryStatus,
@@ -2486,11 +2466,13 @@ function configFingerprint(clientsCsv, allTimeSince, projectsEnabled = true, cus
     ? `|magpieUsage:${clientSourceRoots('magpie', sourceOptions).magpie[0].sourcePath}` : '';
   const scanKey = customScanPathsFingerprint(customScanPaths);
   const scanPart = scanKey ? `|scan:${scanKey}` : '';
+  const attributionPart = normalizeClientsCsv(clientsCsv).split(',').some(id => id === 'claude' || id.startsWith('claude-'))
+    ? '|claudeAttribution:4' : '';
   const claudeDesktopSplitPart = sourceOptions?.claudeDesktopSplitEnabled === false
     && normalizeClientsCsv(clientsCsv).split(',').includes('claude-desktop')
     ? '|claudeDesktopSplit:off'
     : '';
-  return `${normalizeClientsCsv(clientsCsv)}|${allTimeSince}|projects:${projectsEnabled !== false ? 'on' : 'off'}${qoderCnProjectsPart}${qoderPart}${magpiePart}${scanPart}${claudeDesktopSplitPart}${sourceRevision}|pricing:${pricingRevision}`;
+  return `${normalizeClientsCsv(clientsCsv)}|${allTimeSince}|projects:${projectsEnabled !== false ? 'on' : 'off'}${qoderCnProjectsPart}${qoderPart}${magpiePart}${scanPart}${attributionPart}${claudeDesktopSplitPart}${sourceRevision}|pricing:${pricingRevision}`;
 }
 
 // The one place that decides whether a persisted anchor may be reused, shared by
@@ -3192,7 +3174,7 @@ function startCollector(options) {
         // liveDays overlay is passed into any graph scan that happens first.
         deferLiveHistoryCapture: true,
         dailyHistoryLiveDays: liveDailyHistoryDays,
-        onQoderLiveDays: (days) => { liveDailyHistoryDays = days; },
+        onReconciledLiveDays: (days) => { liveDailyHistoryDays = days; },
         onHistoryStatus: includeHistory ? (status) => {
           lastHistoryAttemptAt = Date.parse(status.attemptedAt) || lastHistoryAttemptAt;
           const successAt = Date.parse(status.successAt);
@@ -4398,7 +4380,8 @@ module.exports = {
   tokscaleClientFilter,
   tokscaleEnvWithBlanksDropped,
   TOKSCALE_CLIENT_ALIASES,
-  applyClaudeDesktopSplit,
+  applyClaudeDesktopSplit: applyClaudeAttribution,
+  applyClaudeAttributionToGraph,
   expandDerivedTargets,
   watchAttributionRootsForClients,
   watcherOptions,

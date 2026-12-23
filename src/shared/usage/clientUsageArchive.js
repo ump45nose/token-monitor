@@ -1,5 +1,6 @@
 'use strict';
 
+const { hasClaudeRoute } = require('../providers/claude/modelRoutes');
 const { PERIODS, isPeriodExpired, normalizeClientName, normalizePeriod } = require('../usage');
 const { normalizeTokscaleModelNameForClient } = require('../history');
 const {
@@ -384,17 +385,9 @@ function shouldApplyPeriod(periodName, entry, getTodayKey, getMonthKey) {
 // genuinely Pi-only entry, and treating that as merged would subtract the live
 // split client from usage which never contained it.
 function mergedSnapshotFor(client, entry, options = {}) {
-  for (const splitDef of CLIENT_IDENTITY_SPLITS) {
-    if (client !== splitDef.merged) continue;
-    // A disabled Desktop split treats every `claude` snapshot as merged again,
-    // so live Desktop usage under `claude` is netted out of the archive.
-    if (splitDef.split === 'claude-desktop' && options.claudeDesktopSplitEnabled === false) {
-      return splitDef;
-    }
-    if (!isPreSplitEntry(entry, splitDef)) continue;
-    return splitDef;
-  }
-  return null;
+  const splits = CLIENT_IDENTITY_SPLITS.filter(def => def.merged === client
+    && (isPreSplitEntry(entry, def) || (def.split === 'claude-desktop' && options.claudeDesktopSplitEnabled === false)));
+  return splits.length ? { merged: client, splits: splits.map(def => def.split) } : null;
 }
 
 function normalizePeriodAggregates(period) {
@@ -425,6 +418,7 @@ function indexSessions(index, sessions) {
       index.sessionIdsByClient.set(client, ids);
     }
     ids.add(sessionId);
+    if (hasClaudeRoute(client, session.models)) index.claudeRouted.add(sessionId);
   }
   return index;
 }
@@ -432,12 +426,14 @@ function indexSessions(index, sessions) {
 // Only the pair's own sessions can overlap the snapshot; matching on bare
 // session ids across unrelated clients would erase usage the snapshot never held.
 function liveSessionIdsForPair(index, splitDef) {
-  const mergedIds = index.sessionIdsByClient.get(splitDef.merged);
-  if (splitDef.merged === splitDef.split) return mergedIds;
-  const splitIds = index.sessionIdsByClient.get(splitDef.split);
-  if (!mergedIds?.size) return splitIds;
-  if (!splitIds?.size) return mergedIds;
-  return new Set([...mergedIds, ...splitIds]);
+  const ids = new Set(index.sessionIdsByClient.get(splitDef.merged));
+  for (const client of splitDef.splits) {
+    for (const id of index.sessionIdsByClient.get(client) || []) ids.add(id);
+  }
+  if (splitDef.splits.includes('claude-proxy')) {
+    for (const id of index.claudeRouted) ids.add(id);
+  }
+  return ids;
 }
 
 // Drop the archived sessions the live scan is now reporting, and keep the rest.
@@ -466,7 +462,7 @@ function netOutLiveUsage(usage, livePeriod, splitDef, liveSessionIds) {
     let liveCost = 0;
     const models = { ...(usage?.models || {}) };
     const modelCosts = { ...(usage?.modelCosts || {}) };
-    for (const liveClientId of [splitDef.merged, splitDef.split]) {
+    for (const liveClientId of [splitDef.merged, ...splitDef.splits]) {
       liveTokens += Math.max(0, Math.round(numberValue(livePeriod?.clients?.[liveClientId])));
       liveCost += numberValue(livePeriod?.clientCosts?.[liveClientId]);
       // The model breakdown has to shrink with the totals or the summary would
@@ -579,6 +575,7 @@ function applyArchivedClientUsage(summary, archive, options = {}) {
     if (!index) {
       index = indexSessions({
         rawClients: new Set(),
+        claudeRouted: new Set(),
         sessionIdsByClient: new Map(),
         normalizedClients: new Map()
       }, livePeriod.sessions);
@@ -616,7 +613,7 @@ function applyArchivedClientUsage(summary, archive, options = {}) {
       const hasUsageSessions = Object.keys(usage.sessions || {}).length > 0;
       const liveIndex = (splitDef || hasUsageSessions) ? liveSessionsFor(periodName, livePeriod) : null;
       const pair = splitDef
-        || (hasUsageSessions && liveIndex.rawClients.has(client) ? { merged: client, split: client } : null);
+        || (hasUsageSessions && liveIndex.rawClients.has(client) ? { merged: client, splits: [] } : null);
       const effective = pair
         ? netOutLiveUsage(usage, livePeriod, pair, liveSessionIdsForPair(liveIndex, pair))
         : usage;
