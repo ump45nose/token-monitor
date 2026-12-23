@@ -44,7 +44,7 @@ function normalizeObservation(value) {
   const hasExplicitUnclassified = Object.prototype.hasOwnProperty.call(value, 'unclassifiedTokens')
     || Object.prototype.hasOwnProperty.call(value, 'unclassified_tokens');
   const unclassifiedTokens = Math.min(Math.max(0, tokens - componentTokens), Math.max(0, Math.round(
-    hasExplicitUnclassified
+    hasExplicitUnclassified && componentsFit
       ? num(value.unclassifiedTokens ?? value.unclassified_tokens)
       : (value.tokenComponentsAvailable === true && componentsFit ? 0 : tokens)
   )));
@@ -68,7 +68,8 @@ function normalizeObservation(value) {
     messages,
     ...(unpricedTokens > 0 ? { unpricedTokens } : {}),
     ...(typeof value.pricingRevision === 'string' ? { pricingRevision: value.pricingRevision } : {}),
-    ...(unclassifiedTokens > 0 ? { unclassifiedTokens } : {}),
+    // Preserve explicit zero so a partial observation never defaults to fully unknown.
+    ...(unclassifiedTokens > 0 || !tokenComponentsAvailable ? { unclassifiedTokens } : {}),
     ...(tokenComponentsAvailable ? { tokenComponentsAvailable: true } : {}),
     ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
     ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
@@ -931,7 +932,7 @@ function graphFromDailyHistoryArchive(graphs, archive, options = {}) {
             reasoning: 0
           },
           tokenComponentsAvailable: observation.tokenComponentsAvailable === true,
-          ...(num(observation.unclassifiedTokens) > 0
+          ...(observation.unclassifiedTokens != null
             ? { unclassifiedTokens: num(observation.unclassifiedTokens) }
             : {}),
           ...(observation.unpricedTokens > 0 ? { unpricedTokens: observation.unpricedTokens } : {}),

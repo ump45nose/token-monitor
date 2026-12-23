@@ -721,3 +721,56 @@ test('daily pairs conserve both margins, including shared models and normalized 
   for (const list of [[legacy, h], [h, legacy, h]]) assert.equal(Object.hasOwn(mergeDailyMaps(list)[0], 'perClientModels'), false);
   assert.deepEqual(mergeDailyMaps([h, { daily: [{ date, tokens: 0 }] }])[0].perClientModels, pairs);
 });
+
+test('legacy margins resolve shared cells iteratively and reject contradictory residuals', () => {
+  const resolve = (shared) => parseGraphResult({ contributions: [{
+    date: '2026-11-08',
+    clients: [['a', 'x'], ['a', 'y'], ['b', 'x'], ['b', 'z']].map(([client, modelId]) =>
+      ({ client, modelId, tokens: { input: 10 } })),
+    tokenComponentSummary: {
+      tokenComponentsAvailable: true,
+      cacheReadTokens: 14,
+      perClient: { a: { cacheReadTokens: 5 }, b: { cacheReadTokens: 9 } },
+      perModel: { x: { cacheReadTokens: shared }, y: { cacheReadTokens: 2 }, z: { cacheReadTokens: 4 } }
+    }
+  }] }).contributions[0].perClientModels;
+  const pairs = resolve(8);
+  assert.equal(pairs.a.x.cacheReadTokens, 3);
+  assert.equal(pairs.b.x.cacheReadTokens, 5);
+  const conflict = resolve(1);
+  for (const group of Object.values(conflict)) {
+    assert.equal(group.x.unclassifiedTokens, 10);
+    assert.equal(group.x.cacheReadTokens ?? 0, 0);
+  }
+});
+
+test('malformed pair maps invalidate the entire date even when tokens balance', () => {
+  const cell = { tokens: 10, cost: 1 };
+  const day = perClientModels => ({ daily: [{ date: '2026-11-08', tokens: 10, perClientModels }] });
+  const valid = day({ a: { x: cell } });
+  for (const map of [[{ x: cell }], { a: [cell] }, { a: { x: Object.assign([], cell) } },
+    { a: { x: { ...cell, tokens: -1 }, y: { ...cell, tokens: 11 } } },
+    ...[{ tokens: '10' }, { cost: -1 }, { cost: Infinity }, { cost: '1' }, { outputTokens: NaN }]
+      .map(fields => ({ a: { x: { ...cell, ...fields } } }))]) {
+    assert.equal(mergeDailyMaps([valid, day(map), valid])[0].perClientModels, undefined);
+  }
+});
+
+test('a cycle with no unique split stays fully unclassified', () => {
+  const { contributions: [day] } = parseGraphResult({ contributions: [{
+    date: '2026-11-18',
+    clients: ['a', 'b'].flatMap(client => ['x', 'y'].map(modelId =>
+      ({ client, modelId, tokens: { input: 10 } }))),
+    tokenComponentSummary: {
+      tokenComponentsAvailable: true, outputTokens: 8,
+      perClient: { a: { outputTokens: 4 }, b: { outputTokens: 4 } },
+      perModel: { x: { outputTokens: 4 }, y: { outputTokens: 4 } }
+    }
+  }] });
+  for (const group of Object.values(day.perClientModels)) {
+    for (const pair of Object.values(group)) {
+      assert.equal(pair.unclassifiedTokens, 10);
+      assert.equal(pair.outputTokens, undefined);
+    }
+  }
+});

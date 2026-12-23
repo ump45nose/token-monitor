@@ -40,6 +40,31 @@ function stripTokenComponents(value) {
   return rest;
 }
 
+function stripDayComponents(row) {
+  const stripBuckets = buckets => Object.fromEntries(Object.entries(buckets || {})
+    .map(([key, value]) => [key, stripTokenComponents(value)]));
+  const stripped = stripTokenComponents(row);
+  stripped.perClient = stripBuckets(row?.perClient);
+  stripped.perModel = stripBuckets(row?.perModel);
+  if (row?.perClientModels) {
+    stripped.perClientModels = Object.fromEntries(Object.entries(row.perClientModels)
+      .map(([client, models]) => [client, stripBuckets(models)]));
+  }
+  return stripped;
+}
+
+// Some legacy summaries disagree across axes. No pair breakdown can
+// preserve both, so upload that day with the usual unknown-component shape.
+function conflictingMargins(row) {
+  if (!row.perClientModels || !row.perClient || !row.perModel) return false;
+  const clients = Object.values(row.perClient);
+  const models = Object.values(row.perModel);
+  return ['cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'unclassifiedTokens'].some(key => {
+    const sum = (total, entry) => total + (entry[key] ?? 0);
+    return clients.reduce(sum, 0) !== models.reduce(sum, 0);
+  });
+}
+
 function historyForSync(history, periodWindows) {
   if (!history || typeof history !== 'object' || !Array.isArray(history.daily)) return history;
   const latestDailyKey = history.daily.reduce((latest, row) => {
@@ -53,13 +78,8 @@ function historyForSync(history, periodWindows) {
     ...history,
     daily: history.daily.map((row) => {
       const date = String(row?.date || '').slice(0, 10);
-      if (date >= componentStart && date <= todayKey) return row;
-      const stripped = stripTokenComponents(row);
-      stripped.perClient = Object.fromEntries(Object.entries(row?.perClient || {})
-        .map(([key, value]) => [key, stripTokenComponents(value)]));
-      stripped.perModel = Object.fromEntries(Object.entries(row?.perModel || {})
-        .map(([key, value]) => [key, stripTokenComponents(value)]));
-      return stripped;
+      if (date >= componentStart && date <= todayKey && !conflictingMargins(row)) return row;
+      return stripDayComponents(row);
     })
   };
 }
@@ -68,14 +88,7 @@ function historyWithoutTokenComponents(history) {
   if (!history || typeof history !== 'object' || !Array.isArray(history.daily)) return history;
   return {
     ...history,
-    daily: history.daily.map((row) => {
-      const stripped = stripTokenComponents(row);
-      stripped.perClient = Object.fromEntries(Object.entries(row?.perClient || {})
-        .map(([key, value]) => [key, stripTokenComponents(value)]));
-      stripped.perModel = Object.fromEntries(Object.entries(row?.perModel || {})
-        .map(([key, value]) => [key, stripTokenComponents(value)]));
-      return stripped;
-    })
+    daily: history.daily.map(stripDayComponents)
   };
 }
 

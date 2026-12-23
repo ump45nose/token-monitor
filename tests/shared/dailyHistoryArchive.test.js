@@ -1570,6 +1570,21 @@ test('live summaries recover unique pairs without assigning shared cache to mult
   assert.equal(pairs.codex.opus.cacheReadTokens, 2);
   assert.equal(pairs.claude.other.cacheReadTokens, 4);
   assert.equal(pairs.claude.opus.unpricedTokens, 3);
-  assert.equal(pairs.claude.opus.cacheReadTokens, undefined);
-  assert.equal(pairs.claude.opus.unclassifiedTokens, 10);
+  assert.equal(pairs.claude.opus.cacheReadTokens, 3);
+  assert.equal(pairs.claude.opus.unclassifiedTokens, 0);
+});
+
+test('partial cache observations preserve zero unknown tokens through repeated archive reads', () => {
+  const date = '2026-11-08';
+  for (const [read, unknown] of [[10, 0], [8, 9], [11, 0]]) {
+    const observation = { client: 'codex', modelId: 'x', tokens: 10, cacheReadTokens: read,
+      unclassifiedTokens: unknown, tokenComponentsAvailable: false };
+    const archive = normalizeDailyHistoryArchive({ days: { [date]: { observations: [observation] } } });
+    assert.deepEqual(normalizeDailyHistoryArchive(archive), archive);
+    const graph = graphFromDailyHistoryArchive([], archive);
+    const pair = parseGraphResult(graph).contributions[0].perClientModels.codex.x;
+    assert.equal(pair.tokens, 10);
+    assert.equal(pair.cacheReadTokens ?? 0, read <= 10 ? read : 0);
+    assert.equal(pair.unclassifiedTokens + (pair.cacheReadTokens ?? 0), 10);
+  }
 });

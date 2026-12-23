@@ -185,6 +185,51 @@ function applyComponentSummary(summary, totalTokens, perClient, perModel) {
   return { totals, clients, models };
 }
 
+// Subtract known cells from both margins. A singleton determines its last
+// cell only if the opposite margin can still fit all its remaining usage.
+function resolvePairComponents(pairs, summary) {
+  const keys = [...COMPONENT_KEYS, 'unclassifiedTokens'];
+  const margins = entries => new Map(Object.entries(entries).map(([id, values]) =>
+    [id, { remaining: { ...values }, cells: new Set(), tokens: 0 }]));
+  const clients = margins(summary.clients);
+  const models = margins(summary.models);
+  for (const [client, group] of Object.entries(pairs)) {
+    for (const [model, pair] of Object.entries(group)) {
+      const cell = { pair, sides: [clients.get(client), models.get(model)] };
+      for (const side of cell.sides) {
+        if (pair.unclassifiedTokens === pair.tokens && pair.tokens > 0) {
+          side.cells.add(cell);
+          side.tokens += pair.tokens;
+        } else {
+          for (const key of keys) side.remaining[key] -= num(pair[key]);
+        }
+      }
+    }
+  }
+
+  const queue = [...clients.values(), ...models.values()];
+  for (const side of queue) {
+    if (side.cells.size !== 1) continue;
+    const [cell] = side.cells;
+    const { pair, sides } = cell;
+    const values = keys.map(key => side.remaining[key]);
+    const total = values.reduce((sum, value) => sum + value, 0);
+    if (values.some(value => value < 0) || total > pair.tokens) continue;
+    const other = sides.find(entry => entry !== side);
+    const rest = keys.map(key => other.remaining[key] - side.remaining[key]);
+    if (rest.some(value => value < 0)
+      || rest.reduce((sum, value) => sum + value, 0) > other.tokens - pair.tokens) continue;
+
+    Object.assign(pair, side.remaining);
+    for (const entry of sides) {
+      entry.cells.delete(cell);
+      entry.tokens -= pair.tokens;
+      for (const key of keys) entry.remaining[key] -= pair[key];
+      if (entry.cells.size === 1) queue.push(entry);
+    }
+  }
+}
+
 // Folds tokscale `graph` output (contributions[].clients[]) into a per-day shape where a
 // day's total always equals the sum of its perClient and perModel stacks.
 function parseGraphResult(raw) {
@@ -222,7 +267,7 @@ function parseGraphResult(raw) {
           || cacheRead + cacheWrite + output > 0);
       const hasExplicitUnclassified = Object.prototype.hasOwnProperty.call(c, 'unclassifiedTokens')
         || Object.prototype.hasOwnProperty.call(c, 'unclassified_tokens');
-      const unclassified = Math.min(t, Math.max(0, hasExplicitUnclassified
+      const unclassified = Math.min(Math.max(0, t - cacheRead - cacheWrite - output), Math.max(0, hasExplicitUnclassified
         ? num(c.unclassifiedTokens ?? c.unclassified_tokens)
         : (t > 0 && !componentsAvailable ? t : 0)));
       // Reasonix's `messages` field is a provider request count, not user turns.
@@ -254,28 +299,7 @@ function parseGraphResult(raw) {
       perModel
     );
     if (componentSummary) {
-      // A marginal bucket describes a pair only when the opposite key is unique.
-      const owners = new Map();
-      for (const models of Object.values(perClientModels)) {
-        for (const model of Object.keys(models)) owners.set(model, (owners.get(model) || 0) + 1);
-      }
-      for (const [client, models] of Object.entries(perClientModels)) {
-        const single = Object.keys(models).length === 1;
-        for (const [model, pair] of Object.entries(models)) {
-          if (pair.unclassifiedTokens !== pair.tokens) continue;
-          const components = single && summary.perClient?.[client] ? componentSummary.clients[client]
-            : owners.get(model) === 1 && summary.perModel?.[model] ? componentSummary.models[model] : null;
-          if (!components) {
-            // Exact summaries omit all-zero buckets (input only).
-            if (summary.tokenComponentsAvailable === true && (single || owners.get(model) === 1)) {
-              pair.unclassifiedTokens = 0;
-            }
-            continue;
-          }
-          pair.unclassifiedTokens = components.unclassifiedTokens;
-          for (const key of COMPONENT_KEYS) if (components[key] > 0) pair[key] = components[key];
-        }
-      }
+      resolvePairComponents(perClientModels, componentSummary);
       cacheReadTokens = componentSummary.totals.cacheReadTokens;
       cacheWriteTokens = componentSummary.totals.cacheWriteTokens;
       outputTokens = componentSummary.totals.outputTokens;
@@ -421,14 +445,20 @@ function addPerModel(target, source, includeTokenComponents = false) {
 }
 
 function addPerClientModels(target, source, trackUnclassified) {
+  if (typeof source !== 'object' || Array.isArray(source)) return null;
+  const numericKeys = ['tokens', 'cost', 'messages', 'unpricedTokens', ...COMPONENT_KEYS, 'unclassifiedTokens'];
   let tokens = 0;
   for (const [rawClient, models] of Object.entries(source)) {
-    if (!models || typeof models !== 'object') return null;
+    if (!models || typeof models !== 'object' || Array.isArray(models)) return null;
     const client = normalizeTokscaleClientName(rawClient) || rawClient;
     const group = bucket(target, client);
     for (const [model, value] of Object.entries(models)) {
-      if (!value || typeof value !== 'object') return null;
-      tokens += num(value.tokens);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      for (const key of numericKeys) {
+        if (key !== 'tokens' && key !== 'cost' && !Object.hasOwn(value, key)) continue;
+        if (!Number.isFinite(value[key]) || value[key] < 0) return null;
+      }
+      tokens += value.tokens;
       addDailyUsage(bucket(group, model), value, trackUnclassified);
     }
   }
