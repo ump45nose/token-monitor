@@ -74,6 +74,11 @@ test('rail cost respects whole-currency precision and preserves catalogue prefix
   const compactMoney = require('../../src/shared/compactMoney');
   currency.configureRates(null);
   for (const [code, value, expected] of [
+    ['HKD', 0, 'HK$0.00'], ['HKD', 0.0049 / 7.8, 'HK$0.00'],
+    ['HKD', 0.005 / 7.8, 'HK$0.01'], ['HKD', 0.008 / 7.8, 'HK$0.01'],
+    ['HKD', 0.015 / 7.8, 'HK$0.02'], ['HKD', 0.01 / 7.8, 'HK$0.01'],
+    ['HKD', 0.45 / 7.8, 'HK$0.45'], ['USD', 0.0000001, '$0.00'],
+    ['JPY', 0.00001, 'JP¥0'], ['KRW', 0.000001, '₩0'],
     ['JPY', 0.1, 'JP¥16'], ['KRW', 0.01, '₩14'], ['CHF', 10, 'CHF 8.20'],
     ['USD', 0.1, '$0.10'], ['HKD', 10, 'HK$78.0'],
     ['CNY', 10, '¥68.0'], ['TWD', 10, 'NT$315']
@@ -595,9 +600,8 @@ test('the dock keeps the token total, adds headroom, and dots running rows inste
   assert.doesNotMatch(css, /edge-dock-session-spin[^{]*\{[^}]*spinner\.svg/);
   const arcRule = css.match(/\.edge-dock-session-spin-arc \{([^}]*)\}/)?.[1] || '';
   assert.match(arcRule, /stroke-dasharray: 80 20;/);
-  // Same pace as the rail's spinner: both complete a turn every 1.4 seconds.
-  assert.match(arcRule, /animation: edge-dock-session-ring-turn 1\.4s linear infinite paused;/);
-  assert.match(css, /animation: edge-dock-running-spin 1400ms linear infinite;/);
+  // Both rings complete a turn every 1.4 seconds with 30 angle changes per second.
+  assert.match(arcRule, /animation: edge-dock-session-ring-turn 1\.4s steps\(42\) infinite paused;/);
   assert.match(css, /@keyframes edge-dock-session-ring-turn \{ to \{ transform: rotate\(360deg\); \} \}/);
   assert.match(css, /data-state="ended"\] \.edge-dock-session-spin-arc \{ stroke-dasharray: 100 0; \}/);
   assert.match(css, /data-state="ended"\] \.edge-dock-session-check \{\s*stroke-dashoffset: 0;/);
@@ -623,7 +627,8 @@ test('the dock keeps the token total, adds headroom, and dots running rows inste
   // `calls` stays English on purpose, matching the Limits view's fixed wording:
   // it is a billing unit, and every Chinese candidate reads as a different
   // measure (closer to "invocations") than to billable calls.
-  assert.match(readRendererFile('sessionRows.js'), /formatNumber\(count\)\} \$\{count === 1 \? 'call' : 'calls'\}/);
+  assert.equal(sessionLive.messageLabel({ messageCount: 1 }), '1 call');
+  assert.equal(sessionLive.messageLabel({ messageCount: 1234 }), '1,234 calls');
   assert.doesNotMatch(app, /callsLabel/);
   const i18n = readRendererFile('i18n.js');
   assert.doesNotMatch(i18n, /'session\.calls':/);
@@ -1351,6 +1356,38 @@ test('the self-repaint cadence matches what each surface actually needs', () => 
   assert.doesNotMatch(dock, /setInterval\(/);
 });
 
+test('retained Edge Dock surfaces stop self-repaint timers while hidden', () => {
+  const dock = readRendererFile(path.join('edgeDock', 'dock.js'));
+  const cadence = dock.slice(dock.indexOf('function selfRepaintDelayMs('), dock.indexOf('function repaintSelf('));
+  const scheduler = dock.slice(dock.indexOf('let selfRepaintTimer ='), dock.indexOf('bridge.ready();'));
+  let hidden = false;
+  let onVisibility;
+  let repaintCount = 0;
+  const timers = new Map();
+  const payload = { cell: null };
+  const arm = Function('surface', 'root', 'state', 'BUBBLE_REPAINT_MS', 'sessionsExpiryDelayMs', 'repaintSelf', 'setTimeout', 'clearTimeout', 'bridge',
+    `${cadence}\n${scheduler}\nreturn scheduleSelfRepaint;`)(
+    'bubble', { classList: { contains: () => hidden, toggle: (_name, value) => { hidden = value; } } },
+    { payload }, 30_000, () => 0, () => { repaintCount++; },
+    (callback, delay) => { assert.equal(delay, 30_000); timers.set(callback, delay); return callback; },
+    timer => timers.delete(timer), { onVisibility: (callback) => { onVisibility = callback; } });
+
+  assert.equal(timers.size, 0, 'an empty card does not start a clock');
+  payload.cell = { id: 'codex' };
+  arm();
+  assert.equal(timers.size, 1);
+  onVisibility({ hidden: true });
+  assert.equal(timers.size, 0, 'fade-out cancels the clock');
+  assert.equal(repaintCount, 0, 'hiding does not repaint');
+  arm();
+  assert.equal(timers.size, 0, 'hidden pushes do not start it again');
+  onVisibility({ hidden: false });
+  assert.equal(repaintCount, 1, 'reveal repaints the stale card immediately');
+  assert.equal(timers.size, 1, 'reveal restores the countdown clock');
+  [...timers.keys()][0]();
+  assert.equal(repaintCount, 2);
+});
+
 // The wait has to be recomputed from the rows, not read off the cell. `runningExpiresAt`
 // describes the payload as it was projected and a repaint does not re-project, so once
 // the soonest expiry passed that field stayed in the past: the surface woke once and then
@@ -1407,7 +1444,7 @@ test('the standalone sessions card prunes the activity cache against its whole l
 // permanently blank - the cell existed but nothing ever computed its sample.
 test('the live-rate tracker is kept alive by a rate-mode sessions item', () => {
   const main = fs.readFileSync(path.join(rendererDir, '..', 'main.js'), 'utf8');
-  const gate = main.slice(main.indexOf('function edgeDockShowsLiveRate()'), main.indexOf('function desktopLiveRateSample('));
+  const gate = main.slice(main.indexOf('function edgeDockShowsLiveRate()'), main.indexOf('function desktopLiveRateDemand('));
   assert.match(gate, /item\.metric === 'liveRate'/);
   assert.match(gate, /item\.metric === 'sessions' && item\.cellDetail === 'rate'/);
 });
@@ -3108,6 +3145,8 @@ test('rail activity indicators animate an HTML wrapper, not the svg', () => {
   assert.match(ring, /const spinner = el\('span', 'edge-dock-ring-spinner'\);[\s\S]*?spinner\.append\(spinnerSvg\);/);
   assert.match(ring, /const waiting = el\('span', 'edge-dock-ring-waiting'\);[\s\S]*?waiting\.append\(waitingSvg\);/);
   assert.doesNotMatch(ring, /setAttribute\('class', 'edge-dock-ring-(spinner|waiting)'\)/);
+  assert.match(css, /\.edge-dock-cell\[data-running="yes"\]:not\(\[data-waiting="yes"\]\) \.edge-dock-ring-spinner \{[^}]*animation: edge-dock-running-spin 1400ms steps\(42\) infinite;/);
+  assert.match(css, /\.edge-dock-cell\[data-waiting="yes"\] \.edge-dock-ring-waiting \{[^}]*animation: edge-dock-waiting-pulse 2400ms steps\(4\) infinite;/);
   // The inner svg keeps the ring's static -90deg turn, so the wrapper sweeps
   // 0 to 360 and the arc travels the same -90 to 270 path as before.
   assert.match(css, /\.edge-dock-ring svg \{[^}]*transform: rotate\(-90deg\);/);

@@ -5,6 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { desktopSettings } = require('../fixtures/desktopSettings');
+const { resettableSettingsDefaults } = require('../../src/electron/settings/defaults.mts');
+const { normalizeViewPatch, readViewPreferences } = require('../../src/electron/settings/viewPreferences.mts');
 
 const rendererDir = path.join(__dirname, '..', '..', 'src', 'electron', 'renderer');
 const read = (name) => fs.readFileSync(path.join(rendererDir, name), 'utf8');
@@ -149,27 +152,13 @@ test('the billing cycle setting references its localized help', () => {
 });
 
 test('main settings normalization safely defaults non-primitive billingCycleStartDay values', () => {
-  const main = fs.readFileSync(path.join(rendererDir, '..', 'main.js'), 'utf8');
-  const start = main.indexOf('function normalizeBillingCycleStartDay(');
-  const end = main.indexOf('\nfunction normalizeHomeLimitAccountCount(', start);
-  assert.ok(start >= 0 && end > start);
-  const context = {};
-  vm.runInNewContext(main.slice(start, end), context);
-  assert.equal(context.normalizeBillingCycleStartDay(15), 15);
-  assert.equal(context.normalizeBillingCycleStartDay('9'), 9);
-  assert.equal(context.normalizeBillingCycleStartDay({ valueOf: null, toString: null }), 1);
-  assert.equal(context.normalizeBillingCycleStartDay(Object.create(null)), 1);
-  assert.equal(context.normalizeBillingCycleStartDay(Symbol('day')), 1);
-  assert.equal(context.normalizeBillingCycleStartDay([15]), 1);
-  assert.equal(context.normalizeBillingCycleStartDay(null), 1);
-  assert.equal(context.normalizeBillingCycleStartDay(undefined), 1);
-  const readStart = main.indexOf('function readSettings()');
-  const readEnd = main.indexOf('\nfunction saveSettings(', readStart);
-  const readLine = main.slice(readStart, readEnd).split('\n').find((line) => line.includes('merged.billingCycleStartDay'));
-  assert.ok(readLine);
-  context.merged = { currency: 'EUR', billingCycleStartDay: { valueOf: null, toString: null } };
-  vm.runInNewContext(readLine, context);
-  assert.deepEqual(context.merged, { currency: 'EUR', billingCycleStartDay: 1 });
+  const defaults = desktopSettings();
+  const read = (billingCycleStartDay) => readViewPreferences({ billingCycleStartDay }, defaults).preferences.billingCycleStartDay;
+  assert.equal(read(15), 15);
+  assert.equal(read('9'), 9);
+  for (const value of [{ valueOf: null, toString: null }, Object.create(null), Symbol('day'), [15], null, undefined]) {
+    assert.equal(read(value), 1);
+  }
 });
 
 test('cold-start boot restores every fixed middle-slot selection', () => {
@@ -202,7 +191,7 @@ test('a pending local scan shows loading copy for missing range details', () => 
 
 // Runs the real renderAppContent with every other renderer name stubbed, and
 // reports which view it drew and whether it gave the page over to a message.
-function renderHeldRange({ breakdown, messageKey, openSession = null, stats = { periods: {} }, period = 'week', homeReturnVisible = false,
+function renderHeldRange({ breakdown, messageKey, listLoading, openSession = null, stats = { periods: {} }, period = 'week', homeReturnVisible = false,
   availability = { fixedUnavailable: true, detailUnavailable: breakdown === 'session' } }) {
   const source = read('app.js');
   const constants = ['PERIOD_LOADING_KEYS', 'PERIOD_INDEPENDENT_VIEWS'].map((name) => {
@@ -228,6 +217,8 @@ function renderHeldRange({ breakdown, messageKey, openSession = null, stats = { 
   const overrides = {
     state, els, t: (key) => `t:${key}`,
     visibleStatsSurface: () => 'main',
+    allTimeSessionsNeeded: () => period === 'allTime' && ['session', 'project'].includes(breakdown),
+    allTimeSessions: { ensure() {}, loaded: () => false, loading: () => listLoading },
     periodContentAvailability: () => availability,
     setTotalCost: (...args) => { costs.push(args); },
     formatNumber: String,
@@ -248,6 +239,40 @@ function renderHeldRange({ breakdown, messageKey, openSession = null, stats = { 
   Function('scope', `with (scope) { ${constants}${body}\nrenderAppContent(); }`)(scope);
   return { calls, state, els, costs };
 }
+
+test('first TOTAL lists keep their totals and never show model rows during or after a failed request', () => {
+  for (const breakdown of ['session', 'project']) {
+    for (const listLoading of [true, false]) {
+      const { calls, els } = renderHeldRange({
+        breakdown, period: 'allTime', listLoading, availability: {},
+        stats: { snapshot: { id: 1, source: 0 }, periods: { allTime: { totalTokens: 123 } } }
+      });
+      assert.equal(els.totalTokens.textContent, '123');
+      assert.equal(calls[0][0], listLoading ? 'loadingRows' : 'message');
+      assert.equal(calls[0][1], `t:periodRange.${breakdown}${listLoading ? 'Loading' : 'Unavailable'}`);
+      assert.equal(calls.some(([view]) => view === 'rows'), false);
+    }
+  }
+});
+
+test('TOTAL keeps the selection and headline but hides the old detail while loading or unavailable', () => {
+  for (const kind of ['session', 'session-group']) {
+    for (const listLoading of [true, false]) {
+      const openSession = { kind, period: 'today' };
+      const { state, calls, els } = renderHeldRange({
+        breakdown: 'session', period: 'allTime', listLoading, openSession, availability: {},
+        stats: { snapshot: { id: 2, source: 0 }, periods: { allTime: { totalTokens: 123 } } }
+      });
+      assert.equal(els.totalTokens.textContent, '123');
+      assert.equal(state.openSession, openSession);
+      assert.equal(els.sessionDetail.classList.contains('hidden'), true);
+      assert.equal(els.sessionDetailHead.classList.contains('hidden'), true);
+      assert.deepEqual(calls, listLoading
+        ? [['loadingRows', 't:periodRange.sessionLoading']]
+        : [['message', 't:periodRange.sessionUnavailable']]);
+    }
+  }
+});
 
 test('a range still loading keeps the page shape instead of a lone message', () => {
   for (const [breakdown, view] of [['session', 'loadingRows'], ['tool', 'loadingRows'], ['home', 'home'], ['trends', 'trends']]) {
@@ -354,7 +379,7 @@ test('Limits and Status do not wait for the selected range', () => {
   }
 });
 
-test('a settled unavailable range and an open session detail keep the message', () => {
+test('an unavailable range or a fixed range loading over an open detail keeps its message', () => {
   for (const options of [
     { breakdown: 'session', messageKey: 'periodRange.sessionUnavailable' },
     { breakdown: 'trends', messageKey: 'periodRange.historyDisabled' },
@@ -810,28 +835,15 @@ test('synced range reads stop after the retry budget until the key changes', asy
 });
 
 test('billing cycle start day is registered for the existing settings reset control', () => {
-  const main = fs.readFileSync(path.join(rendererDir, '..', 'main.js'), 'utf8');
-  const start = main.indexOf('function resettableSettingsDefaults()');
-  const end = main.indexOf('\nfunction normalizeCollectionMode(', start);
-  assert.ok(start >= 0 && end > start);
-  const context = { defaultSettings: () => ({ billingCycleStartDay: 1 }) };
-  vm.runInNewContext(main.slice(start, end), context);
-  assert.equal(context.resettableSettingsDefaults().billingCycleStartDay, 1);
+  assert.equal(resettableSettingsDefaults(desktopSettings()).billingCycleStartDay, 1);
   assert.match(read('index.html'), /<span[^>]*data-reset-setting="billingCycleStartDay"[^>]*>\s*<label for="billingCycleStartDayInput"/);
 });
 
 test('billing cycle settings patches distinguish omitted and explicitly null start days', () => {
-  const main = fs.readFileSync(path.join(rendererDir, '..', 'main.js'), 'utf8');
-  const start = main.indexOf('function normalizeBillingCycleStartDay(');
-  const end = main.indexOf('\nfunction normalizeHomeLimitAccountCount(', start);
-  const patchLine = main.split('\n').find(line => line.includes('billingCycleStartDay: normalizeBillingCycleStartDay(patch.'));
-  assert.ok(start >= 0 && end > start && patchLine);
-  const context = { settings: { billingCycleStartDay: 15 } };
-  vm.runInNewContext(main.slice(start, end), context);
+  const current = { ...desktopSettings(), billingCycleStartDay: 15 };
   for (const [patch, expected] of [[{}, 15], [{ billingCycleStartDay: null }, 1],
     [{ billingCycleStartDay: 20 }, 20], [{ billingCycleStartDay: 0 }, 1]]) {
-    context.patch = patch;
-    assert.equal(vm.runInNewContext('({' + patchLine + '}).billingCycleStartDay', context), expected);
+    assert.equal(normalizeViewPatch(patch, current).billingCycleStartDay, expected);
   }
 });
 
