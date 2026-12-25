@@ -218,7 +218,7 @@ test('syncPayload keeps component detail for fixed ranges without carrying it ac
   assert.equal(summary.history.daily[0].tokenComponentsAvailable, true);
 });
 
-test('serializeSyncPayload drops History components when Month sessions cannot make room', () => {
+test('serializeSyncPayload trims History breakdowns while preserving daily headline components', () => {
   const row = {
     date: '2026-08-13',
     tokens: 100,
@@ -253,8 +253,10 @@ test('serializeSyncPayload drops History components when Month sessions cannot m
   const compact = serializeSyncPayload(summary, { maxBytes: full.bytes - 1 });
 
   assert.ok(compact.bytes <= full.bytes - 1);
-  assert.equal(Object.hasOwn(compact.payload.history.daily[0], 'tokenComponentsAvailable'), false);
-  assert.equal(Object.hasOwn(compact.payload.history.daily[0], 'unclassifiedTokens'), false);
+  assert.equal(compact.payload.history.daily[0].tokenComponentsAvailable, true);
+  assert.equal(compact.payload.history.daily[0].unclassifiedTokens, 0);
+  assert.equal(compact.payload.history.daily[0].cacheReadTokens, 60);
+  assert.equal(Object.hasOwn(compact.payload.history.daily[0].perClient.claude, 'cacheReadTokens'), false);
   assert.ok(compact.payload.today.sessions.keep);
   assert.ok(compact.payload.allTime.projects.keep);
 });
@@ -368,7 +370,7 @@ test('serializeSyncPayload keeps payload reductions monotonic across components 
 
   assert.ok(compact.bytes <= maxBytes);
   assert.equal(compact.payload.allTimeProjectsOmitted, true);
-  assert.equal(Object.hasOwn(compact.payload.history.daily[0], 'tokenComponentsAvailable'), false);
+  assert.equal(compact.payload.history.daily[0].tokenComponentsAvailable, true);
   assert.equal(Object.hasOwn(compact.payload.history.daily[0].perClient['client-0'], 'cacheReadTokens'), false);
 });
 
@@ -496,7 +498,8 @@ test('postSyncPayload retries a legacy 413 once without all-time projects', asyn
   assert.equal(Object.hasOwn(bodies[0].allTime, 'projects'), true);
   assert.equal(Object.hasOwn(bodies[1].allTime, 'projects'), false);
   assert.equal(bodies[0].history.daily[0].tokenComponentsAvailable, true);
-  assert.equal(Object.hasOwn(bodies[1].history.daily[0], 'tokenComponentsAvailable'), false);
+  assert.equal(bodies[1].history.daily[0].tokenComponentsAvailable, true);
+  assert.equal(bodies[1].history.daily[0].cacheReadTokens, 5);
   assert.equal(payload.allTimeProjectsOmitted, true);
   assert.equal(logs.length, 1);
 });
@@ -517,7 +520,7 @@ test('postSyncPayload retries a legacy 413 when only History components can be r
         daily: [{
           date: '2026-08-13', tokens: 100, cacheReadTokens: 60,
           cacheWriteTokens: 10, outputTokens: 20,
-          tokenComponentsAvailable: true, perClient: {}, perModel: {}
+          tokenComponentsAvailable: true, perClient: { codex: { tokens: 100, cacheReadTokens: 60 } }, perModel: {}
         }]
       },
       allTime: { totalTokens: 100 }
@@ -528,7 +531,7 @@ test('postSyncPayload retries a legacy 413 when only History components can be r
   assert.equal(retried, true);
   assert.equal(bodies.length, 2);
   assert.equal(bodies[0].history.daily[0].tokenComponentsAvailable, true);
-  assert.equal(Object.hasOwn(bodies[1].history.daily[0], 'tokenComponentsAvailable'), false);
+  assert.equal(bodies[1].history.daily[0].tokenComponentsAvailable, true);
 });
 
 test('postSyncPayload retries a 413 within the legacy 1 MiB budget', async () => {

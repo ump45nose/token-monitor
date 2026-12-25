@@ -420,6 +420,10 @@ test('mergeHistories sums daily across devices and recomputes derived fields', (
   const dev2 = normalizeHistory(parseGraphResult(graphFromDays([
     { date: '2026-06-07', tokens: 5, cost: 0.5, model: 'gpt', client: 'codex', messages: 1, activeTimeMs: 30000 }
   ])), { todayKey: '2026-06-07' });
+  Object.assign(dev1.daily.at(-1), { timedOutputTokens: 0, timedDurationMs: 500,
+    sessionCount: 1, sessionFingerprints: ['a'.repeat(64)] });
+  Object.assign(dev2.daily[0], { timedOutputTokens: 0, timedDurationMs: 250,
+    sessionCount: 1, sessionFingerprints: ['b'.repeat(64)] });
 
   const m = mergeHistories([dev1, dev2], { todayKey: '2026-06-07' });
 
@@ -427,6 +431,9 @@ test('mergeHistories sums daily across devices and recomputes derived fields', (
   const d7 = m.daily.find((d) => d.date === '2026-06-07');
   assert.equal(d7.tokens, 25);                         // 20 + 5
   assert.equal(d7.activeTimeMs, 150000);                // 120000 + 30000
+  assert.equal(d7.timedDurationMs, 750);
+  assert.equal(d7.sessionCount, 2);
+  assert.deepEqual(d7.sessionFingerprints, ['a'.repeat(64), 'b'.repeat(64)]);
   assert.deepEqual(d7.perClient.claude, { tokens: 20, cost: 2, messages: 1, unclassifiedTokens: 0 });
   assert.deepEqual(d7.perClient.codex, { tokens: 5, cost: 0.5, messages: 1, unclassifiedTokens: 0 });
   assert.equal(d7.intensity, 4);                       // highest-cost merged day

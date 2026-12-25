@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { applyArchivedClientUsage } = require('./clientUsageArchive');
 const {
   applySessionDayArchive,
@@ -73,6 +74,25 @@ function projectDailySessionPeriods(days, summary, archive, { projectsEnabled, .
   const restored = archive
     ? applySessionDayArchive({ nativeRanges: days, nativeRangeWindows: windows }, archive, archiveOptions).nativeRanges
     : days;
+  // Daily history rows carry the session identities and counters the Hub needs
+  // to deduplicate uploads. Restore both from the same days the periods come
+  // from, so a summary and its own rows cannot disagree.
+  if (summary.history?.daily) {
+    summary.history = {
+      ...summary.history,
+      daily: summary.history.daily.map(row => {
+        const native = days[row.date];
+        const day = native?.totalTokens === row.tokens ? native : restored[row.date];
+        const measured = native ? { ...row, timedOutputTokens: native.timedOutputTokens,
+          timedDurationMs: native.timedDurationMs } : row;
+        // Legacy totals without matching daily sessions remain unknown.
+        if (!day || day.totalTokens !== row.tokens || !day.sessions
+          || Object.values(day.sessions).reduce((sum, session) => sum + session.totalTokens, 0) !== day.totalTokens) return measured;
+        const fingerprints = Object.keys(day.sessions).map(key => createHash('sha256').update(key).digest('hex')).sort();
+        return { ...measured, sessionFingerprints: fingerprints, sessionCount: fingerprints.length };
+      })
+    };
+  }
   if (dailySessionsCoverSummary(restored, summary)) {
     summary.dailySessionPeriods = Object.fromEntries(Object.entries(restored).map(([day, period]) => [day, {
       ...period,
