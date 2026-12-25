@@ -34,6 +34,7 @@ function renderAccountShellError(id) {
   });
 }
 const { clientColors, fallbackModelColors, modelVendorFor, modelColor } = window.TokenMonitorUsageCharts;
+const { modelColors, limitProviderBrandColor } = window.TokenMonitorUsageCharts;
 const motionPreferenceApi = window.TokenMonitorMotionPreference;
 const tokenNumberAnimationApi = window.TokenMonitorTokenNumberAnimation;
 const windowsGlassApi = window.TokenMonitorWindowsGlass;
@@ -89,8 +90,14 @@ function iconKindFor(rowData, breakdown) {
       : { kind: 'dot' };
   }
   if (breakdown === 'project') return { kind: 'icon', iconClass: 'row-icon-project' };
-  const iconSet = breakdown === 'limits' ? limitMarksWithIcon : clientsWithIcon;
-  return iconSet.has(rowData.key)
+  if (breakdown === 'limits') {
+    // .limit-icon picks the limits provider's mark where it differs from the
+    // tracked client sharing its id (Grok, Gemini); Home keeps its own sizing.
+    return limitMarksWithIcon.has(rowData.key)
+      ? { kind: 'icon', iconClass: `row-icon-${rowData.key} limit-icon` }
+      : { kind: 'dot' };
+  }
+  return clientsWithIcon.has(rowData.key)
     ? { kind: 'icon', iconClass: `row-icon-${rowData.key}` }
     : { kind: 'dot' };
 }
@@ -139,7 +146,7 @@ function limitProviderColor(providerId) {
   const module = state.pluginCatalog?.limits?.modules?.find(module => module.id === providerId);
   if (module) return window.TokenMonitorPluginViews.presentationColor(module.presentation, clientColors);
   if (providerId === 'factory') return clientColors.droid;
-  return clientColors[providerId] || clientColors.default;
+  return limitProviderBrandColor(providerId);
 }
 const limitResetMotionApi = window.TokenMonitorLimitResetMotion;
 const limitResetAnimator = window.TokenMonitorLimitResetAnimator.createLimitResetAnimator({
@@ -199,8 +206,6 @@ const {
   breakdownPage,
   rowRenderFingerprint,
   rowWidth,
-  shouldAnimateBreakdownRows,
-  visibleBreakdownNumberRows,
   toolIconsEnabled
 } = breakdownRenderPolicyApi;
 const deviceBreakdownApi = window.TokenMonitorDeviceBreakdown;
@@ -254,6 +259,8 @@ const LIMIT_CAPABILITY_TAG_KEYS = {
   'Sign in again': 'settings.limits.status.signInAgain',
   'Run grok login': 'settings.limits.status.runGrokLogin',
   'Run kiro-cli login': 'settings.limits.status.runKiroLogin',
+  'Run hermes auth add nous': 'settings.limits.status.runHermesAuth',
+  'Open Hermes': 'settings.limits.status.openHermes',
   'Check arkcli login and plan': 'settings.limits.status.checkArkcliSetup',
   'Install Muse Code': 'settings.limits.status.installMuseCode',
   'Run muse login': 'settings.limits.status.runMuseLogin',
@@ -296,6 +303,7 @@ const pluginPlacementsApi = window.TokenMonitorPluginPlacements;
 // Assigned in the Plugins block below; read lazily by Home, tray and settings.
 let pluginViewHost = null;
 let pluginContent = null;
+let mainPluginContentRestoreBreakdown = null;
 let pluginMainPages = null;
 function pluginPageOptions() { return window.TokenMonitorPluginMainPages?.entries(state.pluginCatalog) || []; }
 let pluginApi = null;
@@ -352,7 +360,7 @@ function normalizeInitialViewValue(value, allowed, fallback) {
   return allowed.has(raw) || (allowed === viewBreakdownValues && pluginPlacementsApi.isHomeToken(raw)) ? raw : fallback;
 }
 
-const state = { period: normalizeInitialViewValue(initialViewState.period, viewPeriodValues, 'today'), appUpdate: null, breakdown: normalizeInitialViewValue(initialViewState.breakdown, viewBreakdownValues, 'home'), viewSwitcherOpen: false, viewSwitcherHasOpened: false, limitDetailTooltipHasOpened: false, settings: null, windowVisible: new URLSearchParams(window.location.search).get('windowHidden') !== '1', stats: null, homeHistory: null, homeHistoryBusy: false, homeHistoryRequested: false, homeHistorySignature: '', homeHistoryRetries: 0, homeHistoryRetryTimer: null, homeActivityScrollLeft: null, homeActivityFollowEnd: true, homeActivityResizeObserver: null, serviceStatus: null, serviceStatusBusy: false, trendsActivating: false, mainSettingsView: 'home', homeLimitProvidersOpen: false, homeLimitSettingsExpanded: false, limitProviderSettingsExpanded: '', clientHealthExpanded: '', clientSources: clientSourceCacheApi.createClientSourceCache(), clientSourcesKey: '', clientSourcesRequest: 0, subscriptionEditingId: '', subscriptionEditor: null, subscriptionSaved: false, subscriptionFormBase: null, subscriptionEditorTransitionId: 0, subscriptionsShowEnded: false, subscriptionsEndedOpen: new Set(), subscriptionsHeroScope: 'month', serviceStatusTicker: null, refreshTimer: null, refreshBusy: false, refreshFeedbackTimer: null, currentTotal: 0, rowSignature: '', streamConnected: false, streamFailure: null, mode: 'idle', appInfo: null, systemDarkUi: false, tokscaleStatus: null, hubInfo: null, hubBuildStatus: null, cursorAccount: { status: null, error: '' }, cursorAccountExpanded: false, codexAccountExpanded: false, codexAccountError: '', codexSignInBusy: false, codexSignInFlowId: '', codexLoginUrl: '', codexLoginStatus: '', codexLoginOutput: '', codexWorkspaceChoices: [], codexWorkspaceId: '', codexActiveAccount: null, codexPendingActiveAccount: null, codexPendingActiveAccountUntil: 0, codexPendingActiveAccountTimer: null, customPricingExpanded: false, claudeAccountExpanded: false, claudePendingCheckSince: 0, opencodeProfileCount: 0, opencodeCookieExpanded: false, thirdPartyProfileCount: 0, thirdPartyAccountExpanded: false, deepseekAccountExpanded: false, deepseekPendingCheckSince: 0, minimaxAccountExpanded: false, factoryAccountExpanded: false, factoryPendingCheckSince: 0, clineAccountExpanded: false, clinePendingCheckSince: 0, zaiAccountExpanded: false, zaiPendingCheckSince: 0, zaiteamAccountExpanded: false, zaiteamPendingCheckSince: 0, volcengineAccountExpanded: false, volcenginePendingCheckSince: 0, qoderAccountExpanded: false, qoderPendingCheckSince: 0, kimiAccountExpanded: false, kimiPendingCheckSince: 0, ollamaAccountExpanded: false, ollamaPendingCheckSince: 0, mimoAccountExpanded: false, mimoAccountError: '', antigravityAccountExpanded: false, antigravityAccountError: '', antigravitySignInBusy: false, antigravityQuotaSourcePending: '', workbuddyAccountExpanded: false, workbuddyAccountError: '', workbuddySignInBusy: false, workbuddyCancelBusy: false, workbuddyMutationBusy: false, workbuddyLoginAttempt: 0, workbuddyLoginStatusKey: '', workbuddyAccountsRevision: 0, floatingBubble: initialFloatingBubble, suppressInitialNumberAnimation: window.__TOKEN_MONITOR_SUPPRESS_INITIAL_NUMBER_ANIMATION__ === true, openSession: null, detailSort: 'time', recordingWindowShortcut: false, windowShortcutInvalid: false, toolSearchQuery: '', limitProviderSearchQuery: '', accountPanelMessages: {} };
+const state = { period: normalizeInitialViewValue(initialViewState.period, viewPeriodValues, 'today'), appUpdate: null, breakdown: normalizeInitialViewValue(initialViewState.breakdown, viewBreakdownValues, 'home'), viewSwitcherOpen: false, viewSwitcherHasOpened: false, limitDetailTooltipHasOpened: false, settings: null, windowVisible: new URLSearchParams(window.location.search).get('windowHidden') !== '1', stats: null, homeHistory: null, homeHistoryBusy: false, homeHistoryRequested: false, homeHistorySignature: '', homeHistoryRetries: 0, homeHistoryRetryTimer: null, homeActivityScrollLeft: null, homeActivityFollowEnd: true, serviceStatus: null, serviceStatusBusy: false, trendsActivating: false, mainSettingsView: 'home', homeLimitProvidersOpen: false, homeLimitSettingsExpanded: false, limitProviderSettingsExpanded: '', clientHealthExpanded: '', clientSources: clientSourceCacheApi.createClientSourceCache(), clientSourcesKey: '', clientSourcesRequest: 0, subscriptionEditingId: '', subscriptionEditor: null, subscriptionSaved: false, subscriptionFormBase: null, subscriptionEditorTransitionId: 0, subscriptionsHeroScope: 'month', serviceStatusTicker: null, refreshTimer: null, refreshBusy: false, refreshFeedbackTimer: null, currentTotal: 0, rowSignature: '', streamConnected: false, streamFailure: null, mode: 'idle', appInfo: null, systemDarkUi: false, tokscaleStatus: null, hubInfo: null, hubBuildStatus: null, cursorAccount: { status: null, error: '' }, cursorAccountExpanded: false, codexAccountExpanded: false, codexAccountError: '', codexSignInBusy: false, codexSignInFlowId: '', codexLoginUrl: '', codexLoginStatus: '', codexLoginOutput: '', codexWorkspaceChoices: [], codexWorkspaceId: '', codexActiveAccount: null, codexPendingActiveAccount: null, codexPendingActiveAccountUntil: 0, codexPendingActiveAccountTimer: null, customPricingExpanded: false, claudeAccountExpanded: false, claudePendingCheckSince: 0, opencodeProfileCount: 0, opencodeCookieExpanded: false, thirdPartyProfileCount: 0, thirdPartyAccountExpanded: false, deepseekAccountExpanded: false, deepseekPendingCheckSince: 0, minimaxAccountExpanded: false, factoryAccountExpanded: false, factoryPendingCheckSince: 0, clineAccountExpanded: false, clinePendingCheckSince: 0, zaiAccountExpanded: false, zaiPendingCheckSince: 0, zaiteamAccountExpanded: false, zaiteamPendingCheckSince: 0, volcengineAccountExpanded: false, volcenginePendingCheckSince: 0, qoderAccountExpanded: false, qoderPendingCheckSince: 0, kimiAccountExpanded: false, kimiPendingCheckSince: 0, ollamaAccountExpanded: false, ollamaPendingCheckSince: 0, mimoAccountExpanded: false, mimoAccountError: '', antigravityAccountExpanded: false, antigravityAccountError: '', antigravitySignInBusy: false, antigravityQuotaSourcePending: '', workbuddyAccountExpanded: false, workbuddyAccountError: '', workbuddySignInBusy: false, workbuddyCancelBusy: false, workbuddyMutationBusy: false, workbuddyLoginAttempt: 0, workbuddyLoginStatusKey: '', workbuddyAccountsRevision: 0, floatingBubble: initialFloatingBubble, suppressInitialNumberAnimation: window.__TOKEN_MONITOR_SUPPRESS_INITIAL_NUMBER_ANIMATION__ === true, openSession: null, detailSort: 'time', recordingWindowShortcut: false, windowShortcutInvalid: false, toolSearchQuery: '', limitProviderSearchQuery: '', accountPanelMessages: {} };
 state.devinAccountExpanded = false;
 state.devinPendingCheckSince = 0;
 state.icloudStatus = null;
@@ -410,10 +418,8 @@ state.periodMenuOpen = false;
 state.sessionToolFilter = '';
 state.sessionPage = 0;
 state.sessionPagerSignature = '';
-state.sessionSearchOpen = false;
-state.sessionSearchQuery = '';
 state.sessionSort = 'recent';
-state.sessionRowsCache = null;
+state.searchRowsCache = null;
 let directBreakdownOverride = null;
 state.homeActivitySettingsExpanded = false;
 state.settingsSections = Object.fromEntries(SETTINGS_SECTION_IDS.map((id) => [id, false]));
@@ -440,7 +446,7 @@ const els = {
   sessionToolSubtotalShare: document.getElementById('sessionToolSubtotalShare'),
   sessionToolSubtotalTokens: document.getElementById('sessionToolSubtotalTokens'),
   sessionToolSubtotalCost: document.getElementById('sessionToolSubtotalCost'),
-  shell: document.querySelector('.shell'), status: document.getElementById('status'), liveDot: document.getElementById('liveDot'), tokenRateReveal: document.getElementById('tokenRateReveal'), liveTokenRate: document.getElementById('liveTokenRate'), liveTokenRateValue: document.getElementById('liveTokenRateValue'), totalTokens: document.getElementById('totalTokens'), totalTokensCompact: document.getElementById('totalTokensCompact'), cost: document.getElementById('cost'), homePanel: document.getElementById('homePanel'), breakdown: document.getElementById('breakdown'), sessionPagerHost: document.getElementById('sessionPagerHost'), sessionToolFilter: document.getElementById('sessionToolFilter'), sessionToolFilterItems: document.getElementById('sessionToolFilterItems'), sessionToolPrevious: document.getElementById('sessionToolPrevious'), sessionToolNext: document.getElementById('sessionToolNext'), serviceStatusPanel: document.getElementById('serviceStatusPanel'), limitsPanel: document.getElementById('limitsPanel'), trendsPanel: document.getElementById('trendsPanel'), subscriptionTotalPanel: document.getElementById('subscriptionTotalPanel'), subscriptionsPanel: document.getElementById('subscriptionsPanel'), viewSwitcher: document.getElementById('viewSwitcher'), pinButton: document.getElementById('pinButton'), utilityActions: document.getElementById('utilityActions'), settingsButton: document.getElementById('settingsButton'), settingsPanel: document.getElementById('settingsPanel'), languageInput: document.getElementById('languageInput'), currencyInput: document.getElementById('currencyInput'), currencyRateRow: document.getElementById('currencyRateRow'), currencyRateModeAuto: document.getElementById('currencyRateModeAuto'), currencyRateModeManual: document.getElementById('currencyRateModeManual'), currencyRateManualField: document.getElementById('currencyRateManualField'), currencyRateOverrideInput: document.getElementById('currencyRateOverrideInput'), currencyRateStatus: document.getElementById('currencyRateStatus'), hubUrlInput: document.getElementById('hubUrlInput'), secretInput: document.getElementById('secretInput'), deviceIdInput: document.getElementById('deviceIdInput'), limitProviderCheckboxes: document.getElementById('limitProviderCheckboxes'), limitsRefreshInput: document.getElementById('limitsRefreshInput'), showLimitSourceInput: document.getElementById('showLimitSourceInput'), maskLimitAccountEmailsInput: document.getElementById('maskLimitAccountEmailsInput'), showLimitUsedInputs: Array.from(document.querySelectorAll('input[name="showLimitUsed"]')), liveDotInput: document.getElementById('liveDotInput'), toolIconsInput: document.getElementById('toolIconsInput'), floatingBubbleInput: document.getElementById('floatingBubbleInput'), floatingBubbleTriggerInputs: Array.from(document.querySelectorAll('input[name="floatingBubbleTrigger"]')), floatingBubbleTriggerRow: document.getElementById('floatingBubbleTriggerRow'), floatingBubbleContentInput: document.getElementById('floatingBubbleContentInput'), floatingBubbleContentRow: document.getElementById('floatingBubbleContentRow'), floatingBubbleComposer: document.getElementById('floatingBubbleComposer'), floatingBubbleContent: document.getElementById('floatingBubbleContent'), discordRpcInput: document.getElementById('discordRpcInput'), windowBehaviorInput: document.getElementById('windowBehaviorInput'), keepAboveTaskbarInput: document.getElementById('keepAboveTaskbarInput'), keepAboveTaskbarRow: document.getElementById('keepAboveTaskbarRow'), showTrayIconInput: document.getElementById('showTrayIconInput'), showTrayProviderBadgeInput: document.getElementById('showTrayProviderBadgeInput'), hideAppIconInput: document.getElementById('hideAppIconInput'), hideAppIconRow: document.getElementById('hideAppIconRow'), hideAppIconOptions: document.getElementById('hideAppIconOptions'), trayModeInput: document.getElementById('trayModeInput'), trayContentInput: document.getElementById('trayContentInput'), trayComposer: document.getElementById('trayComposer'), windowToggleShortcutValue: document.getElementById('windowToggleShortcutValue'), windowToggleShortcutClearButton: document.getElementById('windowToggleShortcutClearButton'), windowToggleShortcutNote: document.getElementById('windowToggleShortcutNote'), glassInput: document.getElementById('glassInput'), blurInput: document.getElementById('blurInput'), zoomInput: document.getElementById('zoomInput'), resetGlassButton: document.getElementById('resetGlassButton'), resetDepthButton: document.getElementById('resetDepthButton'), resetZoomButton: document.getElementById('resetZoomButton'), saveSettingsButton: document.getElementById('saveSettingsButton'), clientDisplayList: document.getElementById('clientDisplayList'), wslScanInput: document.getElementById('wslScanInput'), wslScanRow: document.getElementById('wslScanRow'), wslPanel: document.getElementById('wslPanel'), openConfigButton: document.getElementById('openConfigButton'), exportAutoInput: document.getElementById('exportAutoInput'), exportAutoDetails: document.getElementById('exportAutoDetails'), exportAutoStatus: document.getElementById('exportAutoStatus'), exportDirLabel: document.getElementById('exportDirLabel'), exportPickDirButton: document.getElementById('exportPickDirButton'), exportIntervalInput: document.getElementById('exportIntervalInput'), exportNowButton: document.getElementById('exportNowButton'), refreshButton: document.getElementById('refreshButton'), minButton: document.getElementById('minButton'), closeButton: document.getElementById('closeButton'), floatingBubbleTab: document.getElementById('floatingBubbleTab'),
+  shell: document.querySelector('.shell'), status: document.getElementById('status'), liveDot: document.getElementById('liveDot'), tokenRateReveal: document.getElementById('tokenRateReveal'), liveTokenRate: document.getElementById('liveTokenRate'), liveTokenRateValue: document.getElementById('liveTokenRateValue'), totalTokens: document.getElementById('totalTokens'), totalTokensCompact: document.getElementById('totalTokensCompact'), cost: document.getElementById('cost'), homePanel: document.getElementById('homePanel'), recapCard: document.getElementById('recapCard'), breakdown: document.getElementById('breakdown'), sessionPagerHost: document.getElementById('sessionPagerHost'), sessionToolFilter: document.getElementById('sessionToolFilter'), sessionToolFilterItems: document.getElementById('sessionToolFilterItems'), sessionToolPrevious: document.getElementById('sessionToolPrevious'), sessionToolNext: document.getElementById('sessionToolNext'), serviceStatusPanel: document.getElementById('serviceStatusPanel'), limitsPanel: document.getElementById('limitsPanel'), trendsPanel: document.getElementById('trendsPanel'), subscriptionTotalPanel: document.getElementById('subscriptionTotalPanel'), subscriptionsPanel: document.getElementById('subscriptionsPanel'), viewSwitcher: document.getElementById('viewSwitcher'), pinButton: document.getElementById('pinButton'), utilityActions: document.getElementById('utilityActions'), settingsButton: document.getElementById('settingsButton'), settingsPanel: document.getElementById('settingsPanel'), languageInput: document.getElementById('languageInput'), currencyInput: document.getElementById('currencyInput'), currencyRateRow: document.getElementById('currencyRateRow'), currencyRateModeAuto: document.getElementById('currencyRateModeAuto'), currencyRateModeManual: document.getElementById('currencyRateModeManual'), currencyRateManualField: document.getElementById('currencyRateManualField'), currencyRateOverrideInput: document.getElementById('currencyRateOverrideInput'), currencyRateStatus: document.getElementById('currencyRateStatus'), hubUrlInput: document.getElementById('hubUrlInput'), secretInput: document.getElementById('secretInput'), deviceIdInput: document.getElementById('deviceIdInput'), limitProviderCheckboxes: document.getElementById('limitProviderCheckboxes'), limitsRefreshInput: document.getElementById('limitsRefreshInput'), showLimitSourceInput: document.getElementById('showLimitSourceInput'), maskLimitAccountEmailsInput: document.getElementById('maskLimitAccountEmailsInput'), showLimitUsedInputs: Array.from(document.querySelectorAll('input[name="showLimitUsed"]')), liveDotInput: document.getElementById('liveDotInput'), toolIconsInput: document.getElementById('toolIconsInput'), floatingBubbleInput: document.getElementById('floatingBubbleInput'), floatingBubbleTriggerInputs: Array.from(document.querySelectorAll('input[name="floatingBubbleTrigger"]')), floatingBubbleTriggerRow: document.getElementById('floatingBubbleTriggerRow'), floatingBubbleContentInput: document.getElementById('floatingBubbleContentInput'), floatingBubbleContentRow: document.getElementById('floatingBubbleContentRow'), floatingBubbleComposer: document.getElementById('floatingBubbleComposer'), floatingBubbleContent: document.getElementById('floatingBubbleContent'), discordRpcInput: document.getElementById('discordRpcInput'), windowBehaviorInput: document.getElementById('windowBehaviorInput'), keepAboveTaskbarInput: document.getElementById('keepAboveTaskbarInput'), keepAboveTaskbarRow: document.getElementById('keepAboveTaskbarRow'), showTrayIconInput: document.getElementById('showTrayIconInput'), showTrayProviderBadgeInput: document.getElementById('showTrayProviderBadgeInput'), hideAppIconInput: document.getElementById('hideAppIconInput'), hideAppIconRow: document.getElementById('hideAppIconRow'), hideAppIconOptions: document.getElementById('hideAppIconOptions'), trayModeInput: document.getElementById('trayModeInput'), trayContentInput: document.getElementById('trayContentInput'), trayComposer: document.getElementById('trayComposer'), windowToggleShortcutValue: document.getElementById('windowToggleShortcutValue'), windowToggleShortcutClearButton: document.getElementById('windowToggleShortcutClearButton'), windowToggleShortcutNote: document.getElementById('windowToggleShortcutNote'), glassInput: document.getElementById('glassInput'), blurInput: document.getElementById('blurInput'), zoomInput: document.getElementById('zoomInput'), resetGlassButton: document.getElementById('resetGlassButton'), resetDepthButton: document.getElementById('resetDepthButton'), resetZoomButton: document.getElementById('resetZoomButton'), saveSettingsButton: document.getElementById('saveSettingsButton'), clientDisplayList: document.getElementById('clientDisplayList'), wslScanInput: document.getElementById('wslScanInput'), wslScanRow: document.getElementById('wslScanRow'), wslPanel: document.getElementById('wslPanel'), openConfigButton: document.getElementById('openConfigButton'), exportAutoInput: document.getElementById('exportAutoInput'), exportAutoDetails: document.getElementById('exportAutoDetails'), exportAutoStatus: document.getElementById('exportAutoStatus'), exportDirLabel: document.getElementById('exportDirLabel'), exportPickDirButton: document.getElementById('exportPickDirButton'), exportIntervalInput: document.getElementById('exportIntervalInput'), exportNowButton: document.getElementById('exportNowButton'), refreshButton: document.getElementById('refreshButton'), minButton: document.getElementById('minButton'), closeButton: document.getElementById('closeButton'), floatingBubbleTab: document.getElementById('floatingBubbleTab'),
   subscriptionList: document.getElementById('subscriptionList'), subscriptionAddForm: document.getElementById('subscriptionAddForm'), subscriptionAddToggle: document.getElementById('subscriptionAddToggle'), subscriptionAddDetails: document.getElementById('subscriptionAddDetails'), subscriptionEditorHost: document.getElementById('subscriptionEditorHost'), subscriptionOrphanNotice: document.getElementById('subscriptionOrphanNotice'), subscriptionOrphanText: document.getElementById('subscriptionOrphanText'), subscriptionOrphanAdopt: document.getElementById('subscriptionOrphanAdopt'), subscriptionOrphanDiscard: document.getElementById('subscriptionOrphanDiscard'), subscriptionSyncError: document.getElementById('subscriptionSyncError'), subscriptionTotalRow: document.getElementById('subscriptionTotalRow'), subscriptionEndedToggle: document.getElementById('subscriptionEndedToggle'), subscriptionCloseEditor: document.getElementById('subscriptionCloseEditor'), subscriptionSheet: document.getElementById('subscriptionSheet'), subscriptionScopeTabs: document.getElementById('subscriptionScopeTabs')
 };
 Object.assign(els, {
@@ -552,6 +558,12 @@ Object.assign(els, {
   syncUploadIntervalRow: document.getElementById('syncUploadIntervalRow'),
   hubHostFields: document.getElementById('hubHostFields'),
   hubPortInput: document.getElementById('hubPortInput'),
+  hubHttpsSection: document.getElementById('hubHttpsSection'),
+  hubHttpsToggle: document.getElementById('hubHttpsToggle'),
+  hubHttpsSummary: document.getElementById('hubHttpsSummary'),
+  hubHttpsBody: document.getElementById('hubHttpsBody'),
+  hubHttpsUrlInput: document.getElementById('hubHttpsUrlInput'),
+  hubLegacyHostNote: document.getElementById('hubLegacyHostNote'),
   hubSecretInput: document.getElementById('hubSecretInput'),
   hubSecretCopyButton: document.getElementById('hubSecretCopyButton'),
   hubSecretRegenButton: document.getElementById('hubSecretRegenButton'),
@@ -592,6 +604,7 @@ Object.assign(els, {
   startupGroup: document.getElementById('startupGroup'),
   startAtLoginInput: document.getElementById('startAtLoginInput'),
   startupNote: document.getElementById('startupNote'),
+  replayOnboardingButton: document.getElementById('replayOnboardingButton'),
   advancedSettingsGroup: document.getElementById('advancedSettingsGroup'),
   advancedSettingsToggle: document.getElementById('advancedSettingsToggle'),
   advancedSettingsDetails: document.getElementById('advancedSettingsDetails'),
@@ -1385,7 +1398,9 @@ function renderLiveTokenRate(openingCard = false) {
     const body = els.liveTokenRateCardBody;
     const scrollTop = openingCard ? 0 : body.scrollTop;
     const next = body.ownerDocument.createElement('div');
-    const { figure, title } = cardApi.render(next, { t, details, history });
+    const { figure, title } = cardApi.render(next, {
+      t, details, history, resolve: rendererDom.resolve, opening: openingCard, animate: !prefersReducedMotion()
+    });
     title.id = 'liveTokenRateCardTitle';
     window.TokenMonitorPressActivation.activateOnPress(figure, toggleTokenRateMode);
     rendererDom.reconcileChildren(body, [...next.childNodes]);
@@ -2277,9 +2292,22 @@ function animateTotalNumber(el, from, to, duration, options) {
   animateNumber(el, from, to, duration, () => updateTotalCompact(to), options);
 }
 
-const rowNumberAnimations = new Map();
 const rowBarAnimations = new Map();
-let breakdownNumberMotionVisibleOnly = false;
+const rowCounters = window.TokenMonitorRowNumberMotion.create({
+  numbers: tokenNumberAnimationApi,
+  mode: () => state.settings?.tokenNumberAnimation,
+  reducedMotion: prefersReducedMotion,
+  format: formatDetailTokens,
+  clock: window
+});
+const { active: rowNumberAnimations, cancel: cancelRowNumberAnimation, settleAll: settleRowNumberAnimations } = rowCounters;
+const {
+  capture: captureBreakdownMotion, animateFrom: animateBreakdownFrom, settleOffscreen: settleOffscreenBreakdownNumbers
+} = window.TokenMonitorBreakdownMotion.create({
+  list: els.breakdown, policy: breakdownRenderPolicyApi, numbers: tokenNumberAnimationApi, counters: rowCounters,
+  mode: () => state.settings?.tokenNumberAnimation, isSession: () => state.breakdown === 'session',
+  reducedMotion: prefersReducedMotion, animateBar: animateBarBetween
+});
 const rowRenderFingerprints = new WeakMap();
 const toolDetailData = new WeakMap();
 
@@ -2308,201 +2336,12 @@ function settleMotionAnimations() {
   rowBarAnimations.clear();
 }
 
-function settleRowNumberAnimations() {
-  for (const [el, motion] of rowNumberAnimations) {
-    cancelAnimationFrame(motion.handle);
-    motion.settleRoll?.();
-    const target = Number(motion.target ?? el.dataset.motionTarget ?? el.dataset.motionValue ?? 0);
-    el.textContent = formatDetailTokens(target);
-    el.dataset.motionValue = String(target);
-    delete el.dataset.motionTarget;
-  }
-  rowNumberAnimations.clear();
-}
-
 function applyReduceMotionPreference(value) {
   const preference = motionPreferenceApi.normalize(value);
   document.documentElement.dataset.reduceMotion = preference;
   pluginViewHost?.refreshMotion();
   if (motionPreferenceApi.shouldReduceMotion(preference, reducedMotionMedia?.matches)) settleMotionAnimations();
   return preference;
-}
-
-function captureBreakdownMotion() {
-  const rows = Array.from(els.breakdown?.querySelectorAll('.row[data-key]') || []);
-  if (prefersReducedMotion()) return null;
-  const animateLayout = shouldAnimateBreakdownRows(rows.length, { reducedMotion: prefersReducedMotion() });
-  if (!animateLayout && state.breakdown !== 'session') return null;
-  const visibleNumbersOnly = !animateLayout || tokenNumberAnimationApi.normalize(state.settings?.tokenNumberAnimation) === 'roll';
-  const motionRows = new Set(!visibleNumbersOnly ? rows : visibleBreakdownNumberRows(rows,
-    els.breakdown.getBoundingClientRect(), row => row.querySelector('.row-value')?.getBoundingClientRect()));
-  const snapshot = new Map();
-  for (const row of rows) {
-    // Keep cheap old values for every key: a reordered row may become visible
-    // after the update. Only visible readings need a glyph/layout snapshot.
-    const valueEl = row.querySelector('.row-value');
-    const rect = animateLayout ? row.getBoundingClientRect() : null;
-    const fill = animateLayout ? row.querySelector('.bar-fill') : null;
-    const trackWidth = fill?.parentElement?.getBoundingClientRect().width || 0;
-    const fillWidth = fill?.getBoundingClientRect().width || 0;
-    snapshot.set(row.dataset.key, {
-      layoutCaptured: animateLayout,
-      top: rect?.top,
-      value: Number(valueEl?.dataset.motionValue || row.dataset.motionValue || 0),
-      rollSnapshot: motionRows.has(row) ? tokenNumberAnimationApi.capture(valueEl) : null,
-      barScale: trackWidth > 0 ? Math.max(0, Math.min(1, fillWidth / trackWidth)) : 0
-    });
-  }
-  return snapshot;
-}
-
-function animateRowNumber(el, from, to, duration = 420, capturedRoll = null, { synchronized = false } = {}) {
-  const previous = rowNumberAnimations.get(el);
-  if (previous?.target === to && !prefersReducedMotion()) return;
-  const rolling = tokenNumberAnimationApi.normalize(state.settings?.tokenNumberAnimation) === 'roll';
-  const rollSnapshot = rolling ? capturedRoll || tokenNumberAnimationApi.capture(el) : null;
-  if (previous) {
-    cancelAnimationFrame(previous.handle);
-    previous.settleRoll?.();
-  }
-  const startValue = Number.isFinite(previous?.value) ? previous.value : from;
-  if (!Number.isFinite(startValue) || !Number.isFinite(to) || startValue === to || prefersReducedMotion()) {
-    el.textContent = formatDetailTokens(to);
-    el.dataset.motionValue = String(Number(to) || 0);
-    delete el.dataset.motionTarget;
-    rowNumberAnimations.delete(el);
-    return;
-  }
-  const startedAt = performance.now();
-  const delta = to - startValue;
-  const motion = { handle: 0, target: to, value: startValue };
-  if (rolling) {
-    duration = tokenNumberAnimationApi.duration;
-    motion.value = to;
-    motion.settleRoll = tokenNumberAnimationApi.beginRoll(el, formatDetailTokens(startValue), formatDetailTokens(to), to > startValue, null, rollSnapshot,
-      { period: synchronized, whole: synchronized });
-  } else {
-    el.textContent = formatDetailTokens(startValue);
-  }
-  el.dataset.motionValue = String(motion.value);
-  el.dataset.motionTarget = String(to);
-  function frame(now) {
-    if (prefersReducedMotion()) {
-      motion.settleRoll?.();
-      el.textContent = formatDetailTokens(to);
-      el.dataset.motionValue = String(Number(to) || 0);
-      delete el.dataset.motionTarget;
-      if (rowNumberAnimations.get(el) === motion) rowNumberAnimations.delete(el);
-      return;
-    }
-    const progress = Math.min(1, (now - startedAt) / duration);
-    if (!rolling) {
-      motion.value = startValue + delta * easeOutQuart(progress);
-      el.textContent = formatDetailTokens(motion.value);
-      el.dataset.motionValue = String(motion.value);
-    }
-    if (progress < 1) {
-      motion.handle = requestAnimationFrame(frame);
-    } else {
-      motion.settleRoll?.();
-      delete el.dataset.motionTarget;
-      if (rowNumberAnimations.get(el) === motion) rowNumberAnimations.delete(el);
-    }
-  }
-  motion.handle = requestAnimationFrame(frame);
-  rowNumberAnimations.set(el, motion);
-}
-
-function cancelRowNumberAnimation(el) {
-  if (!el) return;
-  const motion = rowNumberAnimations.get(el);
-  if (motion) cancelAnimationFrame(motion.handle);
-  motion?.settleRoll?.();
-  rowNumberAnimations.delete(el);
-  delete el.dataset.motionTarget;
-}
-
-function settleOffscreenBreakdownNumbers() {
-  if (!breakdownNumberMotionVisibleOnly || rowNumberAnimations.size === 0) return;
-  const visible = new Set(visibleBreakdownNumberRows([...rowNumberAnimations.keys()],
-    els.breakdown.getBoundingClientRect(), el => el.getBoundingClientRect()));
-  for (const [el, motion] of rowNumberAnimations) {
-    if (visible.has(el)) continue;
-    cancelRowNumberAnimation(el);
-    el.textContent = formatDetailTokens(motion.target);
-    el.dataset.motionValue = String(motion.target);
-  }
-}
-
-// A period switch (synchronized) starts every row on the headline's frame,
-// each sweeping its own reading left to right; live updates keep the gentle
-// entering stagger.
-function animateBreakdownFrom(snapshot, { duration = 420, synchronized = false } = {}) {
-  if (!snapshot || prefersReducedMotion()) return;
-  const rows = Array.from(els.breakdown?.querySelectorAll('.row[data-key]') || []);
-  const animateLayout = shouldAnimateBreakdownRows(rows.length, { reducedMotion: prefersReducedMotion() });
-  if (!animateLayout && state.breakdown !== 'session') return;
-  breakdownNumberMotionVisibleOnly = !animateLayout || tokenNumberAnimationApi.normalize(state.settings?.tokenNumberAnimation) === 'roll';
-  const motionRows = !breakdownNumberMotionVisibleOnly ? rows : visibleBreakdownNumberRows(rows,
-    els.breakdown.getBoundingClientRect(), row => row.querySelector('.row-value')?.getBoundingClientRect());
-  const animatedValues = new Set(motionRows.map(row => row.querySelector('.row-value')));
-  for (const [el, motion] of rowNumberAnimations) {
-    if (animatedValues.has(el)) continue;
-    cancelRowNumberAnimation(el);
-    el.textContent = formatDetailTokens(motion.target);
-    el.dataset.motionValue = String(motion.target);
-  }
-  let enteringIndex = 0;
-  for (const row of motionRows) {
-    // Show the zero placeholder immediately. Tweening from a previous reading
-    // would briefly show token values we don't have for this session.
-    if (row.dataset.tokenDataUnavailable === 'true') {
-      cancelRowNumberAnimation(row.querySelector('.row-value'));
-      continue;
-    }
-    const previous = snapshot.get(row.dataset.key);
-    const value = Number(row.dataset.motionValue || 0);
-    const valueEl = row.querySelector('.row-value');
-    const animateReading = () => {
-      if (!breakdownNumberMotionVisibleOnly || !previous || previous.value !== value || rowNumberAnimations.has(valueEl)) {
-        animateRowNumber(valueEl, previous?.value ?? 0, value,
-          duration, previous?.rollSnapshot, { synchronized });
-      }
-    };
-    // Crossing back under the row budget cannot recover the old geometry.
-    // Keep number motion, but do not treat the uncaptured bar scale as zero.
-    if (!animateLayout || previous?.layoutCaptured === false) {
-      animateReading();
-      continue;
-    }
-    const fill = row.querySelector('.bar-fill');
-    const targetScale = Math.max(0, Math.min(1, Number(fill?.style.getPropertyValue('--bar-scale')) || 0));
-    if (previous) {
-      const deltaY = previous.top - row.getBoundingClientRect().top;
-      if (Math.abs(deltaY) > 0.5) {
-        row.animate([
-          { transform: `translate3d(0, ${deltaY}px, 0)` },
-          { transform: 'translate3d(0, 0, 0)' }
-        ], { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
-      }
-      animateBarBetween(fill, previous.barScale, targetScale, 0, duration);
-      animateReading();
-      continue;
-    }
-    const delay = synchronized ? 0 : Math.min(enteringIndex, 6) * 18;
-    row.animate([
-      { opacity: 0, transform: 'translate3d(0, 7px, 0)' },
-      { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-    ], {
-      duration: 240,
-      delay,
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      fill: 'backwards'
-    });
-    animateBarBetween(fill, 0, targetScale, delay, Math.max(1, duration - delay));
-    animateReading();
-    enteringIndex += 1;
-  }
 }
 
 function periodBreakdownMotionDuration() {
@@ -3174,8 +3013,10 @@ function updateRow(row, { name, subtitle, subtitleIdentity, subagentCountLabel, 
     }
     decorateDetailTokenElement(valueEl, value);
   }
-  valueEl.dataset.motionValue = String(Number(value) || 0);
+  // The row holds the target. An active counter owns its unrounded snapshot,
+  // including through metadata-only updates between frames.
   row.dataset.motionValue = String(Number(value) || 0);
+  if (!rowNumberAnimations.has(valueEl)) valueEl.dataset.motionValue = row.dataset.motionValue;
   const costEl = row.querySelector('.row-cost');
   const costLabelText = formatCost(cost || 0, unpricedTokens);
   costEl.textContent = unpricedTokens > 0 ? (cost > 0 ? `${formatCost(cost)} + ?` : '—') : costLabelText;
@@ -3287,9 +3128,7 @@ function sessionPageButton(direction) {
   button.append(icon);
   button.addEventListener('click', () => {
     state.sessionPage += direction === 'previous' ? -1 : 1;
-    state.rowSignature = '';
-    els.breakdown.scrollTop = 0;
-    render();
+    renderListChange('page');
   });
   return button;
 }
@@ -3338,166 +3177,43 @@ function renderSessionPager(page) {
   pager.querySelector('.session-page-status').textContent = t('sessions.pageRange', page);
 }
 
-function updateSessionToolScrollButtons() {
-  const strip = els.sessionToolFilterItems;
-  const overflow = strip.scrollWidth > strip.clientWidth + 1;
-  els.sessionToolFilter.classList.toggle('has-overflow', overflow);
-  els.sessionToolPrevious.disabled = !overflow || strip.scrollLeft <= 1;
-  els.sessionToolNext.disabled = !overflow || strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+const sessionToolFilter = window.TokenMonitorSessionToolFilter.create({
+  els, state, knownClients: KNOWN_CLIENTS, clientLabels, clientsWithIcon, currentLocale, t,
+  onChange: () => renderListChange('tool')
+});
+
+const {
+  query: sessionSearchQuery, setStatus: setSessionSearchStatus, emptyNode: sessionSearchEmptyNode,
+  sync: syncSessionSearchChrome, reset: resetSessionSearch, isOpen: isBreakdownSearchOpen
+} = window.TokenMonitorBreakdownSearch.create({ els, getView: () => state, t, onChange: renderListChange });
+
+function cacheSearchRows(rows, nextChangeAt = 0, sessionDay = '') {
+  const { stats, settings, period, breakdown } = state;
+  // Fixed-range history can replace one period in place before the next repaint.
+  state.searchRowsCache = { stats, settings, period, periodData: stats?.periods?.[period], breakdown, rows, nextChangeAt, sessionDay };
 }
 
-function scrollSessionTools(direction) {
-  els.sessionToolFilterItems.scrollBy({
-    left: direction * els.sessionToolFilterItems.clientWidth * 0.75,
-    behavior: prefersReducedMotion() ? 'instant' : 'smooth'
-  });
-}
-
-function sessionToolClients(row) {
-  if (row.kind !== 'session' && row.kind !== 'summary') return [];
-  return [row.client, ...(row.groupRows || []).map(member => member.client)].filter(Boolean);
-}
-
-function sessionSearchQuery() {
-  return String(state.sessionSearchQuery || '').trim();
-}
-
-function setSessionSearchStatus(query, count) {
-  if (!els.sessionSearchStatus) return;
-  const text = query
-    ? t('sessions.searchResults', { count })
-    : '';
-  if (els.sessionSearchStatus.textContent !== text) els.sessionSearchStatus.textContent = text;
-}
-
-function syncSessionSearchChrome() {
-  const sessionsVisible = state.breakdown === 'session' && !state.openSession;
-  const modelsVisible = state.breakdown === 'model';
-  const visible = sessionsVisible || modelsVisible;
-  const open = visible && state.sessionSearchOpen;
-  els.sessionSortToggle.classList.toggle('hidden', !sessionsVisible);
-  const sortLabel = t(state.sessionSort === 'tokens' ? 'sortMostTokens' : 'sortNewest').replace(/^↕ /, '');
-  if (els.sessionSortToggle.textContent !== sortLabel) els.sessionSortToggle.textContent = sortLabel;
-  els.sessionSearchToggle?.classList.toggle('hidden', !visible);
-  els.sessionSearchToggle?.classList.toggle('is-active', open);
-  els.sessionSearchToggle?.setAttribute('aria-expanded', String(open));
-  if (visible) {
-    const label = t(modelsVisible ? 'models.filter' : 'sessions.search');
-    els.sessionSearchToggle?.setAttribute('aria-label', label);
-    els.sessionSearchInput?.setAttribute('aria-label', label);
-    if (els.sessionSearchInput) els.sessionSearchInput.placeholder = label;
-  }
-  els.sessionSearchHost?.classList.toggle('hidden', !visible);
-  els.sessionSearchHost?.classList.toggle('is-open', open);
-  if (els.sessionSearchHost) {
-    els.sessionSearchHost.inert = !open;
-    els.sessionSearchHost.setAttribute('aria-hidden', String(!open));
-  }
-  if (!sessionSearchComposing && els.sessionSearchInput && els.sessionSearchInput.value !== state.sessionSearchQuery) {
-    els.sessionSearchInput.value = state.sessionSearchQuery;
-  }
-  els.sessionSearchClear?.classList.toggle('hidden', !state.sessionSearchQuery);
-  if (!open) setSessionSearchStatus('', 0);
-}
-
-function setSessionSearchOpen(open, { focus = false } = {}) {
-  const next = Boolean(open);
-  if (next !== state.sessionSearchOpen) {
-    state.sessionSearchOpen = next;
-    if (!next) state.sessionSearchQuery = '';
-    state.sessionPage = 0;
-    els.breakdown.scrollTop = 0;
-    state.rowSignature = '';
-    syncSessionSearchChrome();
-  }
-  if (next && focus) els.sessionSearchInput?.focus({ preventScroll: true });
-}
-
-function updateSessionSearchQuery(value) {
-  const next = String(value || '');
-  if (next === state.sessionSearchQuery) return;
-  state.sessionSearchQuery = next;
-  state.sessionPage = 0;
+function renderListChange(change) {
+  const fromSearch = change === 'query' || change === 'toggle';
+  if (change !== 'page') state.sessionPage = 0;
   els.breakdown.scrollTop = 0;
-  const cache = state.sessionRowsCache;
-  if (state.breakdown === 'session' && cache?.stats === state.stats && cache?.period === state.period) {
-    syncSessionSearchChrome();
-    const incompleteHint = sessionBreakdownIncomplete()
-      ? 'sessions.incomplete' : '';
-    overflowText.batch(() => renderRows(cache.rows, { incompleteHint, fromSearch: true, reuseToolFilter: true }));
+  if (change !== 'query') state.rowSignature = '';
+  const cache = state.searchRowsCache;
+  // Keep the existing status timer on navigation. Its callback can run a
+  // little after the deadline, so check the clock before reusing the rows.
+  if (change !== 'toggle' && cache && cache.breakdown === state.breakdown
+    && visibleStatsSurface() === 'main' && !state.openSession && !state.periodLoadingReason
+    && cache.settings === state.settings && cache.period === state.period
+    && cache.stats === state.stats && cache.periodData === state.stats?.periods?.[state.period]
+    && (!cache.nextChangeAt || Date.now() < cache.nextChangeAt)
+    && (!cache.sessionDay || cache.sessionDay === localDayKey())
+    && !pluginContent?.hasTarget(`main.${state.breakdown}.content`)) {
+    if (fromSearch) syncSessionSearchChrome();
+    const incompleteHint = state.breakdown === 'session' && sessionBreakdownIncomplete() ? 'sessions.incomplete' : '';
+    overflowText.batch(() => renderRows(cache.rows, { incompleteHint, fromSearch, reuseToolFilter: change !== 'tool' }));
     return;
   }
-  render({ fromSearch: true });
-}
-
-function sessionSearchEmptyNode(query) {
-  const empty = document.createElement('div');
-  empty.className = 'session-search-empty';
-  const text = document.createElement('p');
-  text.className = 'session-search-empty-text';
-  text.textContent = state.breakdown === 'model'
-    ? t('models.noMatches')
-    : t('sessions.searchNoResults', { query });
-  const clear = document.createElement('button');
-  clear.type = 'button';
-  clear.className = 'session-search-empty-clear';
-  clear.textContent = t('sessions.searchClear');
-  clear.addEventListener('click', () => {
-    updateSessionSearchQuery('');
-    els.sessionSearchInput?.focus({ preventScroll: true });
-  });
-  empty.append(text, clear);
-  return empty;
-}
-
-// Filter only the session list; shared projections also feed Home and details.
-function renderSessionToolFilter(rows) {
-  const host = els.sessionToolFilter;
-  const strip = els.sessionToolFilterItems;
-  const clients = [...new Set(rows.flatMap(sessionToolClients))];
-  clients.sort((a, b) => KNOWN_CLIENTS.findIndex(client => client.id === a) - KNOWN_CLIENTS.findIndex(client => client.id === b) || a.localeCompare(b));
-  if (state.sessionToolFilter && (clients.length < 2 || !clients.includes(state.sessionToolFilter))) {
-    state.sessionToolFilter = '';
-    state.sessionPage = 0;
-  }
-  host.classList.toggle('hidden', clients.length < 2);
-  host.setAttribute('aria-label', t('sessions.filterTools'));
-  els.sessionToolPrevious.setAttribute('aria-label', t('sessions.toolsPrevious'));
-  els.sessionToolNext.setAttribute('aria-label', t('sessions.toolsNext'));
-  const signature = JSON.stringify([currentLocale(), clients, state.sessionToolFilter]);
-  if (host.dataset.signature !== signature) {
-    host.dataset.signature = signature;
-    const focused = strip.contains(document.activeElement) ? document.activeElement.dataset.client : null;
-    const buttons = ['', ...clients].map(client => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'session-tool-filter-button';
-      button.dataset.client = client;
-      const label = client ? clientLabels[client] || client : t('sessions.allTools');
-      button.setAttribute('aria-label', label);
-      button.setAttribute('aria-pressed', String(state.sessionToolFilter === client));
-      if (client && clientsWithIcon.has(client)) {
-        const icon = document.createElement('span');
-        icon.className = `row-icon row-icon-${client}`;
-        icon.setAttribute('aria-hidden', 'true');
-        button.append(icon);
-      } else {
-        button.textContent = label;
-      }
-      button.addEventListener('click', () => {
-        state.sessionToolFilter = state.sessionToolFilter === client ? '' : client;
-        state.sessionPage = 0;
-        state.rowSignature = '';
-        els.breakdown.scrollTop = 0;
-        render();
-      });
-      return button;
-    });
-    strip.replaceChildren(...buttons);
-    if (focused !== null) buttons.find(button => button.dataset.client === focused)?.focus({ preventScroll: true });
-  }
-  updateSessionToolScrollButtons();
-  return state.sessionToolFilter ? rows.filter(row => sessionToolClients(row).includes(state.sessionToolFilter)) : rows;
+  render({ fromSearch });
 }
 
 const BREAKDOWN_EMPTY_KEYS = {
@@ -3571,16 +3287,17 @@ function renderSessionToolSubtotal(rows, incomplete) {
   setTotalCost(cost, unpriced, true, els.sessionToolSubtotalCost);
 }
 
-// A fixed range still loading shows its list as pulsing ghosts under the
-// loading reason. The cleared row signature lets the first real rows replace them.
+// Match the pending view and keep its placeholders across stats updates.
 function renderPeriodLoadingRows(reason) {
-  const signature = JSON.stringify(['period-loading', state.breakdown, reason]);
-  if (els.breakdown.dataset.ghost !== signature || !els.breakdown.querySelector(':scope > .breakdown-ghost-list')) {
-    els.breakdown.replaceChildren(...breakdownGhostNodes(true, reason));
+  const detail = state.openSession?.kind === 'session';
+  const signature = JSON.stringify(['period-loading', state.breakdown, detail, reason]);
+  if (els.breakdown.dataset.ghost !== signature || !els.breakdown.querySelector(':scope > .ghost-list.is-pending')) {
+    const nodes = detail ? sessionDetailGhostNodes(reason) : breakdownGhostNodes(true, reason);
+    els.breakdown.replaceChildren(...nodes);
     els.breakdown.dataset.ghost = signature;
   }
   state.rowSignature = '';
-  state.sessionRowsCache = null;
+  state.searchRowsCache = null;
   renderSessionPager(null);
   // The query stays; its result count belonged to the previous range.
   setSessionSearchStatus('', 0);
@@ -3594,8 +3311,8 @@ function renderRows(rows, { incompleteHint = '', fromSearch = false, reuseToolFi
   }
   if (state.breakdown === 'session') {
     rows = reuseToolFilter
-      ? state.sessionToolFilter ? rows.filter(row => sessionToolClients(row).includes(state.sessionToolFilter)) : rows
-      : renderSessionToolFilter(rows);
+      ? window.TokenMonitorSessionToolFilter.filterRows(rows, state.sessionToolFilter)
+      : sessionToolFilter.render(rows);
     if (!reuseToolFilter) renderSessionToolSubtotal(rows, Boolean(incompleteHint));
     rows = sessionRowsApi.filterSessionRows(rows, searchQuery);
   }
@@ -3927,10 +3644,6 @@ function displayedSessions(periodKey, period = state.stats?.periods?.[periodKey]
   return paged?.period.sessions ?? period?.sessions;
 }
 
-function rawSessionRowsForPeriod(period, options = sessionPresentationOptions()) {
-  return sessionRowsApi.sessionRowsForPeriod({ ...period, sessions: displayedSessions(state.period, period) }, options);
-}
-
 const sessionRowLabelCache = {};
 
 let reasonixSessionList = null;
@@ -3956,6 +3669,7 @@ function loadReasonixSessionList() {
   window.tokenMonitor.listReasonixSessions().then((periods) => {
     if (reasonixSessionList !== request) return;
     request.periods = periods;
+    state.searchRowsCache = null;
     statsRenderScheduler.request();
   }, (error) => {
     if (reasonixSessionList !== request) return;
@@ -3966,18 +3680,23 @@ function loadReasonixSessionList() {
 }
 
 function sessionRowsForPeriod(period) {
+  return projectSessionList(period, { trackStatus: false }).rows;
+}
+
+function projectSessionList(period, { trackStatus = true, now } = {}) {
   const options = sessionPresentationOptions();
   if (state.breakdown === 'session') {
     options.rowLabelCache = sessionRowLabelCache;
     if (reasonixSessionList?.titlesEnabled === (state.settings?.sessionTitlesEnabled !== false)
       && clientRowTracked('reasonix')) options.reasonixSessions = reasonixSessionList.periods[state.period];
   }
-  const rows = rawSessionRowsForPeriod(period, options);
-  if (rows.length > 0) return sessionRowsApi.sessionListRows(rows, {
-    ...options, sortBy: state.sessionSort, sessionTitlesEnabled: state.settings?.sessionTitlesEnabled
+  const snapshot = sessionRowsApi.sessionListSnapshot({
+    ...period, sessions: displayedSessions(state.period, period)
+  }, {
+    ...options, now, trackStatus, sortBy: state.sessionSort, sessionTitlesEnabled: state.settings?.sessionTitlesEnabled
   });
-  if (Number(period?.totalTokens || 0) === 0) return [];
-  return modelRowsForPeriod(period);
+  if (!snapshot.rows.length && Number(period?.totalTokens || 0) !== 0) snapshot.rows = modelRowsForPeriod(period);
+  return snapshot;
 }
 
 const readAllTimeProjects = projectRowsApi.createPagedProjectReader(
@@ -4144,6 +3863,29 @@ function subscriptionSuggestedPlanName(provider) {
   if (!provider) return '';
   if (provider.status && provider.status !== 'ok' && !provider.stale) return '';
   return limitProviderPlan(provider);
+}
+
+function subscriptionGroupAccountPeers(group, accounts = []) {
+  return accountIdentityApi.groupSubscriptionAccountPeers(group.records, {
+    accounts,
+    settings: state.settings,
+    slotLists: accountSlotLists,
+    isBound: subscriptionApi.isBoundSubscription,
+    matchAccount: subscriptionApi.matchProviderAccount
+  });
+}
+
+// What a record's own line says: the account it is paid from, or the plan when
+// there is no account to name.
+function subscriptionRecordTitle(subscription, account, today, peers = null) {
+  return subscriptionText.recordRowTitle(subscription, subscriptionRowAccountLabel(subscription, account, peers),
+    subscriptionCurrentPlan(subscription, today).planName, t);
+}
+
+// The plan a record is on today; its top-level fields are the latest plan,
+// which a scheduled switch has not reached yet.
+function subscriptionCurrentPlan(subscription, today) {
+  return subscriptionApi.currentPeriod(subscription, today) || subscription;
 }
 
 function subscriptionRowAccountLabel(subscription, account, peerGroup = null) {
@@ -4555,6 +4297,8 @@ function renderSubscriptionOrphanNotice() {
   const notice = els.subscriptionOrphanNotice;
   if (!notice) return;
   const orphans = state.settings?.subscriptionsOrphaned || [];
+  // A settings push may have arrived before this notice is repainted.
+  state.subscriptionOrphanHub = orphans.length ? subscriptionSettingsVersion().hub : null;
   notice.classList.toggle('hidden', orphans.length === 0);
   if (orphans.length === 0) return;
   if (els.subscriptionOrphanText) {
@@ -4942,7 +4686,7 @@ function refreshAccountSlotPanels() {
 }
 function desktopLimitRecords() {
   const modules = new Map((state.pluginCatalog?.limits?.modules || []).map(module => [module.id, module]));
-  return window.TokenMonitorAccountSlotsPanel.applyAccountOrder([...(state.stats?.limits?.providers || []), ...(state.pluginCatalog?.limits?.providers || []).filter(row => modules.has(row.provider)).map(row => ({ ...row, pluginQuota: modules.get(row.provider) }))], accountSlotLists, state.settings?.deviceId, state.settings?.limitAccountPresentation);
+  return window.TokenMonitorAccountSlotsPanel.applyAccountOrder([...(state.stats?.limits?.providers || []), ...(state.pluginCatalog?.limits?.providers || []).filter(row => modules.has(row.provider)).map(row => ({ ...row, pluginQuota: modules.get(row.provider) }))], accountSlotLists, state.settings?.deviceId, state.settings?.limitAccountPresentation, state.settings?.maskLimitAccountEmails === true);
 }
 function desktopSurfaceStats() {
   return state.stats ? { ...state.stats, limits: { ...state.stats.limits, providers: desktopLimitRecords() }, pluginLimitModules: state.pluginCatalog?.limits?.modules || [] } : state.stats;
@@ -5731,7 +5475,7 @@ function stopServiceStatusTicker() {
 }
 
 function applySessionDetailResult(request, options) {
-  if (state.openSession !== request) return;
+  if (!isCurrentSessionDetailRequest(request)) return;
   request.renderOptions = options;
   if (visibleStatsSurface() !== 'main') {
     if (isRendererWindowHidden()) statsRenderScheduler.request();
@@ -5740,6 +5484,12 @@ function applySessionDetailResult(request, options) {
   request.renderOptions = null;
   request.pendingDisplayRefresh = false;
   renderSessionDetail(options);
+}
+
+// TOTAL retains the previous selection while its rows load or are unavailable.
+// Only the selected period may publish transcript results, including live reads.
+function isCurrentSessionDetailRequest(request) {
+  return state.openSession === request && state.period === request.period;
 }
 
 // A native range's turns are its days; other periods keep their names.
@@ -5777,7 +5527,7 @@ async function openSessionDetail({ client, sessionId, sessionCost, title, source
       client, sessionId, period: request.detailPeriod || request.period, sessionCost,
       ...(reasonixSessionRef ? { reasonixSessionRef } : {})
     });
-    if (state.openSession === request) {
+    if (isCurrentSessionDetailRequest(request)) {
       request.detail = detail;
       request.liveSignature = liveSignature;
       applySessionDetailResult(request, { detail });
@@ -5838,7 +5588,7 @@ async function refreshOpenSessionDetail() {
     const detail = await window.tokenMonitor.getSessionDetail({
       client: request.client, sessionId: request.sessionId, period: detailPeriod || request.period, sessionCost
     });
-    if (state.openSession !== request) return;
+    if (!isCurrentSessionDetailRequest(request)) return;
     // Readers resolve filesystem failures as payloads rather than rejecting.
     // Keep the last good snapshot and signature so the next tick can retry.
     if (!detail || detail.found !== true || detail.error) return;
@@ -5854,7 +5604,7 @@ async function refreshOpenSessionDetail() {
     request.detailLiveBusy = false;
     // A successful read checks for a final push via
     // the same visibility/signature guards; failures wait for a later retry.
-    if (readSucceeded && state.openSession === request
+    if (readSucceeded && isCurrentSessionDetailRequest(request)
       && sessionDetailLiveSignature() !== request.liveSignature) void refreshOpenSessionDetail();
   }
 }
@@ -5895,11 +5645,11 @@ const SESSION_DETAIL_GHOST_ROWS = 4;
 
 // A transcript still being read shows ghosts of its exchanges under the
 // loading line, so the page already has its populated shape.
-function sessionDetailGhostNodes() {
+function sessionDetailGhostNodes(reasonText = '') {
   const reason = document.createElement('p');
   reason.className = 'breakdown-empty-reason';
   reason.setAttribute('role', 'status');
-  reason.textContent = t('detailLoading');
+  reason.textContent = reasonText || t('detailLoading');
   const list = document.createElement('div');
   list.className = 'ghost-list detail-ghost-list is-pending';
   list.setAttribute('aria-hidden', 'true');
@@ -6958,7 +6708,7 @@ function requestSyncedFixedPeriod() {
         requestSyncedFixedPeriod();
       }, FIXED_PERIOD_HISTORY_RETRY_MS);
     }
-    state.sessionRowsCache = null;
+    state.searchRowsCache = null;
     statsRenderScheduler.request();
   };
   void readSyncedFixedPeriod(state.period, key)
@@ -7318,9 +7068,7 @@ function updateViewSwitcherOpenState({ focusMenu = false, focusDisclosure = fals
   if (state.viewSwitcherOpen && (!wasOpen || focusMenu)) requestAnimationFrame(() => menu.querySelector('.is-current')?.scrollIntoView({ block: 'nearest' }));
   if (focusMenu) requestAnimationFrame(() => menu.querySelector('.is-current')?.focus());
   if (focusDisclosure) requestAnimationFrame(() => disclosure.focus());
-  if (visibleStatsSurface() === 'main' && !isSettingsPanelOpen() && !isRendererWindowHidden() && !state.floatingBubble.collapsed) {
-    pluginContent?.render('main.navigation.content', els.viewSwitcher, { surface: 'page', navigate: openViewFromTray });
-  }
+  renderNavigationPluginContent();
   return true;
 }
 
@@ -7485,9 +7233,7 @@ function renderViewSwitcher({ focusMenu = false, focusDisclosure = false } = {})
   if (state.viewSwitcherOpen) requestAnimationFrame(() => menu.querySelector('.is-current')?.scrollIntoView({ block: 'nearest' }));
   if (focusMenu) requestAnimationFrame(() => menu.querySelector('.is-current')?.focus());
   if (focusDisclosure) requestAnimationFrame(() => disclosure.focus());
-  if (visibleStatsSurface() === 'main' && !isSettingsPanelOpen() && !isRendererWindowHidden() && !state.floatingBubble.collapsed) {
-    pluginContent?.render('main.navigation.content', els.viewSwitcher, { surface: 'page', navigate: openViewFromTray });
-  }
+  renderNavigationPluginContent();
 }
 
 function homeModuleShell(kind, title, viewId, meta = '') {
@@ -7564,9 +7310,15 @@ function homeLimitRows() {
         resetCredits: limitUsageItemsApi.hiddenUsageItemSet(state.settings?.limitProviderHiddenItems, provider.provider).has('resets')
           ? null
           : provider.resetCredits,
-        windows: compact
+        // Picks rank the raw readings; a reshaped reading must not change which
+        // windows a compact layout keeps (Antigravity's spent weekly reset).
+        windows: (compact
           ? limitProviderPresentationApi.limitProviderCompactWindows(provider, shown)
           : limitProviderPresentationApi.limitProviderHomeWindows(provider, shown)
+        ).map((window) => limitProviderPresentationApi.limitProviderHomeWindow(provider, window, {
+          formatCompact: (value) => formatCompact(value),
+          windows: provider.windows || []
+        }))
       };
     }),
     providerOptions,
@@ -7574,7 +7326,7 @@ function homeLimitRows() {
     hiddenProviderIds: Array.from(hiddenHomeLimitProviderSet()),
     isWindowHidden,
     compact,
-    colors: { ...clientColors, factory: clientColors.droid },
+    colors: { ...clientColors, ...modelColors, factory: clientColors.droid },
     limit: state.settings?.homeLimitAccountCount ?? 3,
     sort: hasConfiguredOrder ? 'configured' : 'remaining',
     orderedAccountProviders: [...new Set([...Object.keys(accountSlotLists), ...Object.keys(state.settings?.limitAccountPresentation || {})])],
@@ -7613,6 +7365,8 @@ function homeLimitRows() {
         const product = mimoProductLabel(provider);
         if (product) return showProviderTitle ? `${providerTitle} · ${product}` : product;
       }
+      const soleTitle = limitWindowsView.soleAccountTitle(provider);
+      if (soleTitle) return showProviderTitle ? `${providerTitle} · ${soleTitle}` : soleTitle;
       return providerTitle;
     }
   });
@@ -8182,23 +7936,21 @@ function stopSessionStatusRepaint() {
   clearTimeout(sessionStatusRepaintTimer);
   sessionStatusRepaintTimer = null;
 }
-function scheduleSessionStatusRepaint(period, incompleteHint = '') {
+function renderSessionList(period, { incompleteHint = '', fromSearch = false } = {}) {
   stopSessionStatusRepaint();
-  const now = Date.now();
-  const sessions = [
-    ...Object.entries(displayedSessions(state.period, period) || {}).map(([key, session]) => window.TokenMonitorSessionLive.sessionWithActivity(period, key, session)),
-    ...Object.values(state.stats?.nativeSessions?.[state.period] || {})
-  ];
-  const next = window.TokenMonitorSessionLive.nextSessionStatusChangeAt(sessions, now);
-  if (!next) return;
+  // Even idle rows switch from a time to a dated label at local midnight.
+  const now = new Date();
+  const { rows, nextChangeAt } = projectSessionList(period, { now });
+  const { stats, period: periodKey } = state;
+  cacheSearchRows(rows, nextChangeAt, localDayKey(now));
+  renderRows(rows, { incompleteHint, fromSearch });
+  if (!nextChangeAt) return;
   sessionStatusRepaintTimer = setTimeout(() => {
     sessionStatusRepaintTimer = null;
     if (visibleStatsSurface() !== 'main' || state.breakdown !== 'session' || state.openSession) return;
-    const rows = sessionRowsForPeriod(period);
-    state.sessionRowsCache = { stats: state.stats, period: state.period, rows };
-    renderRows(rows, { incompleteHint });
-    scheduleSessionStatusRepaint(period, incompleteHint);
-  }, Math.min(60_000, Math.max(1_000, next - now + 50)));
+    if (state.stats !== stats || state.period !== periodKey) return;
+    renderSessionList(period, { incompleteHint });
+  }, Math.min(60_000, Math.max(1_000, nextChangeAt - Date.now() + 50)));
 }
 
 function renderHomeSessionModule(rows) {
@@ -8384,89 +8136,6 @@ function dailyWithHeatIntensity(daily) {
   return window.TokenMonitorUsageCharts.computeHeatmapIntensities(daily);
 }
 
-const homeActivityProgrammaticScrollers = new WeakSet();
-
-function applyHomeActivityScroll(scroller) {
-  const target = homeOverviewApi.homeActivityScrollTarget({
-    scrollWidth: scroller.scrollWidth,
-    clientWidth: scroller.clientWidth,
-    followEnd: state.homeActivityFollowEnd,
-    savedLeft: state.homeActivityScrollLeft
-  });
-  const previousLeft = scroller.scrollLeft;
-  if (Math.abs(previousLeft - target) > 0.5) {
-    scroller.scrollLeft = target;
-    if (scroller.scrollLeft !== previousLeft) homeActivityProgrammaticScrollers.add(scroller);
-  }
-  scroller.classList.toggle('is-scrolled', target > 2);
-}
-
-function setupHomeActivityScroller(scroller, onReady = null) {
-  let drag = null;
-  let readySignaled = false;
-  const applySettledLayout = () => {
-    applyHomeActivityScroll(scroller);
-    if (readySignaled || typeof onReady !== 'function') return;
-    const svg = scroller.querySelector('.dash-heatmap');
-    if (scroller.clientWidth <= 0 || !svg || svg.getBoundingClientRect().width <= 0) return;
-    readySignaled = true;
-    onReady();
-  };
-  scroller.addEventListener('scroll', () => {
-    scroller.classList.toggle('is-scrolled', scroller.scrollLeft > 2);
-    // Our own restore dispatches its scroll event a frame later. While the window is
-    // being resized the width has changed again by then, so recording that event would
-    // turn the right-edge snap into a user scroll back. The hover listener consumes it.
-    if (homeActivityProgrammaticScrollers.has(scroller)) return;
-    const record = homeOverviewApi.homeActivityScrollRecord({
-      scrollLeft: scroller.scrollLeft,
-      scrollWidth: scroller.scrollWidth,
-      clientWidth: scroller.clientWidth
-    });
-    if (!record) return; // not laid out / panel hidden — don't persist a bogus position
-    state.homeActivityScrollLeft = record.scrollLeft;
-    state.homeActivityFollowEnd = record.followEnd;
-  });
-  scroller.addEventListener('click', (event) => event.stopPropagation());
-  scroller.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || event.pointerType === 'touch') return;
-    event.preventDefault();
-    drag = { x: event.clientX, left: scroller.scrollLeft };
-    scroller.classList.add('is-dragging');
-    scroller.setPointerCapture?.(event.pointerId);
-  });
-  scroller.addEventListener('pointermove', (event) => {
-    if (!drag) return;
-    event.preventDefault();
-    const previousLeft = scroller.scrollLeft;
-    scroller.scrollLeft = drag.left - (event.clientX - drag.x);
-    // The browser may combine this drag with a pending restore's scroll event.
-    if (scroller.scrollLeft !== previousLeft) homeActivityProgrammaticScrollers.delete(scroller);
-  });
-  const endDrag = (event) => {
-    if (!drag) return;
-    drag = null;
-    scroller.classList.remove('is-dragging');
-    if (scroller.hasPointerCapture?.(event.pointerId)) scroller.releasePointerCapture(event.pointerId);
-  };
-  scroller.addEventListener('pointerup', endDrag);
-  scroller.addEventListener('pointercancel', endDrag);
-
-  // Land on the newest (right) column only after the browser has actually laid the
-  // heatmap out. A single requestAnimationFrame measures before layout settles on a
-  // cold window (far more often on Windows), reads scrollWidth === clientWidth, and
-  // sticks at the oldest edge. ResizeObserver delivers post-layout and also fires once
-  // the panel becomes visible / the window resizes, so the measurement is always real.
-  state.homeActivityResizeObserver?.disconnect();
-  if (typeof ResizeObserver === 'function') {
-    state.homeActivityResizeObserver = new ResizeObserver(applySettledLayout);
-    state.homeActivityResizeObserver.observe(scroller);
-  } else if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => requestAnimationFrame(applySettledLayout));
-  }
-  applyHomeActivityScroll(scroller);
-}
-
 function homeActivityTooltipEl(instanceClass = 'home-heatmap-tooltip') {
   let tooltip = document.querySelector(`.${instanceClass}`);
   if (tooltip) return tooltip;
@@ -8510,272 +8179,29 @@ function moveHomeActivityTooltip(tooltip, cell) {
   tooltip.style.transform = `translate(${x}px, ${y}px) translate(-50%, 0)`;
 }
 
-function setupHomeActivityHover(scroller) {
-  const canvas = scroller.querySelector('.home-activity-canvas');
-  const svg = canvas?.querySelector('.dash-heatmap');
-  const gradient = svg?.querySelector('#homeActivitySpotlightGradient');
-  const tooltip = homeActivityTooltipEl();
-  let activeCell = null;
-  let spotlightFrame = 0;
-  let spotlightVisible = false;
-  const spotlightTarget = { x: -200, y: -200 };
-  const spotlightCurrent = { x: -200, y: -200 };
-
-  const setSpotlight = (point) => {
-    gradient?.setAttribute('cx', String(Math.round(point.x * 10) / 10));
-    gradient?.setAttribute('cy', String(Math.round(point.y * 10) / 10));
-  };
-
-  const scheduleSpotlight = () => {
-    if (spotlightFrame || !gradient) return;
-    spotlightFrame = requestAnimationFrame(() => {
-      spotlightFrame = 0;
-      const dx = spotlightTarget.x - spotlightCurrent.x;
-      const dy = spotlightTarget.y - spotlightCurrent.y;
-      if (Math.abs(dx) < 0.12 && Math.abs(dy) < 0.12) {
-        spotlightCurrent.x = spotlightTarget.x;
-        spotlightCurrent.y = spotlightTarget.y;
-      } else {
-        spotlightCurrent.x += dx * 0.32;
-        spotlightCurrent.y += dy * 0.32;
-        scheduleSpotlight();
-      }
-      setSpotlight(spotlightCurrent);
-    });
-  };
-
-  const moveSpotlight = (x, y) => {
-    spotlightTarget.x = x;
-    spotlightTarget.y = y;
-    if (!spotlightVisible) {
-      spotlightVisible = true;
-      spotlightCurrent.x = x;
-      spotlightCurrent.y = y;
-      setSpotlight(spotlightCurrent);
-      return;
-    }
-    scheduleSpotlight();
-  };
-
-  const hide = () => {
-    tooltip.dataset.visible = 'false';
-    tooltip.setAttribute('aria-hidden', 'true');
-    tooltip.style.transform = 'translate(-9999px, -9999px)';
-    if (spotlightFrame) cancelAnimationFrame(spotlightFrame);
-    spotlightFrame = 0;
-    spotlightVisible = false;
-    spotlightTarget.x = -200;
-    spotlightTarget.y = -200;
-    spotlightCurrent.x = -200;
-    spotlightCurrent.y = -200;
-    setSpotlight(spotlightCurrent);
-    if (activeCell) activeCell.removeAttribute('data-active');
-    activeCell = null;
-  };
-
-  const showAtPoint = (clientX, clientY, target) => {
-    if (!svg || scroller.classList.contains('is-dragging')) {
-      hide();
-      return;
-    }
-    const rect = svg.getBoundingClientRect();
-    const view = svg.viewBox.baseVal;
-    const x = view.x + (clientX - rect.left) * view.width / Math.max(1, rect.width);
-    const y = view.y + (clientY - rect.top) * view.height / Math.max(1, rect.height);
-    moveSpotlight(x, y);
-
-    const targetCell = target instanceof Element ? target.closest('.heat[data-d]') : null;
-    const cell = targetCell && canvas.contains(targetCell) ? targetCell : null;
-    if (!cell) {
-      hide();
-      return;
-    }
-    if (activeCell !== cell) {
-      activeCell?.removeAttribute('data-active');
-      activeCell = cell;
-      activeCell.setAttribute('data-active', 'true');
-      tooltip.querySelector('[data-home-activity-tooltip-count]').textContent = formatCompact(Number(cell.dataset.t || 0));
-      tooltip.querySelector('[data-home-activity-tooltip-label]').textContent = 'tokens';
-      tooltip.querySelector('[data-home-activity-tooltip-date]').textContent = cell.dataset.d || '';
-    }
-    tooltip.dataset.visible = 'true';
-    tooltip.setAttribute('aria-hidden', 'false');
-    moveHomeActivityTooltip(tooltip, cell);
-  };
-
-  scroller.addEventListener('pointermove', (event) => {
-    showAtPoint(event.clientX, event.clientY, event.target);
-  });
-  scroller.addEventListener('pointerleave', () => hide());
-  scroller.addEventListener('scroll', () => {
-    // Restoring the saved/right-edge position emits a delayed scroll event. It is not
-    // user intent and must not dismiss the active tooltip.
-    if (homeActivityProgrammaticScrollers.delete(scroller)) {
-      state.homeActivityTooltipUpdate?.();
-      return;
-    }
-    hide();
-  });
-  state.homeActivityHoverTeardown = hide;
-  state.homeActivityTooltipUpdate = () => {
-    if (!activeCell) return;
-    if (!activeCell.isConnected) { hide(); return; }
-    tooltip.querySelector('[data-home-activity-tooltip-count]').textContent = formatCompact(Number(activeCell.dataset.t || 0));
-    moveHomeActivityTooltip(tooltip, activeCell);
-  };
-}
+const homeActivityHeatmap = window.TokenMonitorHomeActivityHeatmap.create({
+  state, overview: homeOverviewApi, getTooltip: homeActivityTooltipEl,
+  moveTooltip: moveHomeActivityTooltip, formatCompact
+});
 
 function hideHomeActivityTooltip() {
-  state.homeActivityHoverTeardown?.();
+  homeActivityHeatmap.hide();
 }
 
-function bindHomeTrendTooltip(chart, model, points) {
-  if (state.homeTrendTooltipBinding?.chart === chart) {
-    state.homeTrendTooltipBinding.update(model, points);
-    return;
-  }
-  state.homeTrendTooltipBinding?.dispose();
-  if (!chart || !model?.points.length) {
-    state.homeTrendTooltipBinding = null;
-    return;
-  }
-  const homeModule = chart.closest('.home-module');
-  homeModule.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Home End');
-  const svg = chart.querySelector('.area-line');
-  const crosshair = chart.querySelector('.home-trend-crosshair');
-  const marker = chart.querySelector('.home-trend-marker');
-  const tooltip = homeActivityTooltipEl('home-trend-tooltip');
-  tooltip.setAttribute('aria-live', 'polite');
-  tooltip.setAttribute('aria-atomic', 'true');
-  const count = tooltip.querySelector('[data-home-activity-tooltip-count]');
-  count.setAttribute('aria-hidden', 'true');
-  let exactCount = tooltip.querySelector('.token-number-reading');
-  if (!exactCount) {
-    exactCount = document.createElement('span');
-    exactCount.className = 'token-number-reading';
-    tooltip.querySelector('.home-activity-tooltip-row').insertBefore(exactCount, count);
-  }
-  const date = tooltip.querySelector('[data-home-activity-tooltip-date]');
-  let cost = tooltip.querySelector('.home-trend-tooltip-cost');
-  if (!cost) {
-    cost = document.createElement('span');
-    cost.className = 'home-trend-tooltip-cost';
-    tooltip.insertBefore(cost, date);
-  }
-  let pointerX = null;
-  let focused = false;
-  let selected = -1;
-  const dismiss = () => {
-    chart.removeAttribute('data-active');
-    homeModule.setAttribute('aria-label', t('home.activity'));
-    tooltip.dataset.visible = 'false';
-    tooltip.setAttribute('aria-hidden', 'true');
-    tooltip.style.transform = 'translate(-9999px, -9999px)';
-  };
-  const hide = () => {
-    pointerX = null;
-    focused = false;
-    dismiss();
-  };
-  const select = (index) => {
-    const rect = svg.getBoundingClientRect();
-    if (!(rect.width > 0)) { hide(); return; }
-    selected = index;
-    const point = model.points[index];
-    const daily = points[index];
-    const left = `${point.x / model.width * 100}%`;
-    crosshair.style.left = left;
-    marker.style.left = left;
-    marker.style.top = `${point.y / model.height * 100}%`;
-    const exactTokens = formatNumber(daily.tokens);
-    count.textContent = state.settings?.showExactHomeTrendTokens === true ? exactTokens : formatCompact(daily.tokens);
-    exactCount.textContent = exactTokens;
-    date.textContent = daily.date;
-    const hasCost = daily.cost != null && Number.isFinite(Number(daily.cost));
-    cost.textContent = hasCost || Number(daily.unpricedTokens) > 0
-      ? usageAttributionRowsApi.compactUsageCostLabel(daily.cost, daily.unpricedTokens,
-        (amount) => currencyApi.formatCurrencyFromUsd(amount, currentCurrency())) : '';
-    cost.hidden = !cost.textContent;
-    homeModule.setAttribute('aria-label', `${t('home.activity')} · ${t('home.trend')} · ${exactTokens} tokens${cost.textContent ? ` · ${cost.textContent}` : ''} · ${daily.date}`);
-    chart.setAttribute('data-active', 'true');
-    tooltip.dataset.visible = 'true';
-    tooltip.setAttribute('aria-hidden', 'false');
-    const tipRect = tooltip.getBoundingClientRect();
-    const anchorX = rect.left + point.x / model.width * rect.width;
-    const anchorY = rect.top + point.y / model.height * rect.height;
-    const pad = 6;
-    const gap = 9;
-    const xPos = Math.max(pad, Math.min(window.innerWidth - pad - tipRect.width, anchorX - tipRect.width / 2));
-    const aboveY = anchorY - gap - tipRect.height;
-    const yPos = Math.max(pad, Math.min(window.innerHeight - pad - tipRect.height,
-      aboveY >= pad ? aboveY : anchorY + gap));
-    tooltip.style.transform = `translate(${Math.round(xPos)}px, ${Math.round(yPos)}px)`;
-  };
-  const showAt = (clientX) => {
-    if (!model.points.length) { hide(); return; }
-    const rect = svg.getBoundingClientRect();
-    if (!(rect.width > 0)) { hide(); return; }
-    pointerX = clientX;
-    const first = model.points[0].x;
-    const last = model.points[model.points.length - 1].x;
-    const x = (clientX - rect.left) / rect.width * model.width;
-    select(last === first ? 0 : Math.max(0, Math.min(model.points.length - 1,
-      Math.round((x - first) / (last - first) * (model.points.length - 1)))));
-  };
-  chart.addEventListener('pointerenter', (event) => showAt(event.clientX));
-  chart.addEventListener('pointermove', (event) => showAt(event.clientX));
-  chart.addEventListener('pointerleave', hide);
-  const onFocusIn = (event) => {
-    if (event.target !== homeModule) return;
-    focused = true;
-    pointerX = null;
-    select(selected < 0 ? points.length - 1 : selected);
-  };
-  const onKeyDown = (event) => {
-    if (event.target !== homeModule) return;
-    const index = event.key === 'ArrowLeft' ? Math.max(0, selected - 1)
-      : event.key === 'ArrowRight' ? Math.min(points.length - 1, selected + 1)
-        : event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1 : null;
-    if (index === null) return;
-    event.preventDefault();
-    pointerX = null;
-    focused = true;
-    select(index);
-  };
-  const onFocusOut = (event) => {
-    if (event.target !== homeModule) return;
-    focused = false;
-    if (pointerX == null) dismiss();
-  };
-  homeModule.addEventListener('focusin', onFocusIn);
-  homeModule.addEventListener('keydown', onKeyDown);
-  homeModule.addEventListener('focusout', onFocusOut);
-  els.homePanel.addEventListener('scroll', hide);
-  state.homeTrendTooltipBinding = { chart, hide, dispose() {
-    hide();
-    homeModule.removeEventListener('focusin', onFocusIn);
-    homeModule.removeEventListener('keydown', onKeyDown);
-    homeModule.removeEventListener('focusout', onFocusOut);
-    els.homePanel.removeEventListener('scroll', hide);
-    homeModule.removeAttribute('aria-keyshortcuts');
-  }, update(nextModel, nextPoints) {
-    const date = points[selected]?.date;
-    model = nextModel;
-    points = nextPoints;
-    if (!model.points.length) { hide(); return; }
-    selected = points.findIndex(point => point.date === date);
-    if (selected < 0) selected = points.length - 1;
-    if (pointerX != null) showAt(pointerX);
-    else if (focused) select(selected);
-  } };
-}
+const homeTrendTooltip = window.TokenMonitorHomeTrendTooltip.create({
+  panel: els.homePanel,
+  getTooltip: homeActivityTooltipEl,
+  t, formatNumber, formatCompact,
+  showExact: () => state.settings?.showExactHomeTrendTokens === true,
+  formatCost: (cost, unpricedTokens) => usageAttributionRowsApi.compactUsageCostLabel(cost, unpricedTokens,
+    amount => currencyApi.formatCurrencyFromUsd(amount, currentCurrency()))
+});
 
 function hideHomeTrendTooltip() {
-  state.homeTrendTooltipBinding?.hide();
+  homeTrendTooltip.hide();
 }
 
 const rendererDom = window.TokenMonitorDomReconcile.create({ nodesFor: node => pluginContent?.nodesFor(node) || [] });
-let homeActivityScroller = null;
 function homeHeatmapCanvas(heatmap) {
   const canvas = document.createElement('div');
   canvas.className = 'home-activity-canvas';
@@ -8800,24 +8226,11 @@ function updateHomeActivity() {
   }
   const reveal = () => animateHomeHistoryVisuals(scroller,
     scroller.querySelector('.home-activity-canvas'), scroller.closest('.home-module').querySelector('.home-area-chart'));
-  if (scroller !== homeActivityScroller) {
-    hideHomeActivityTooltip();
-    state.homeActivityResizeObserver?.disconnect();
-    state.homeActivityResizeObserver = null;
-    state.homeActivityHoverTeardown = null;
-    state.homeActivityTooltipUpdate = null;
-    homeActivityScroller = scroller;
-    if (scroller) {
-      setupHomeActivityScroller(scroller, reveal);
-      setupHomeActivityHover(scroller);
-    }
-  }
-  if (scroller) applyHomeActivityScroll(scroller);
+  homeActivityHeatmap.bind(scroller, reveal);
   if (scroller && state.animateChartsOnRender && scroller.clientWidth > 0) reveal();
-  state.homeActivityTooltipUpdate?.();
   const trendChart = els.homePanel.querySelector('.home-area-chart');
   const trendData = trendChart && window.TokenMonitorDomReconcile.data(trendChart);
-  bindHomeTrendTooltip(trendChart, trendData?.model, trendData?.points);
+  homeTrendTooltip.bind(trendChart, trendData?.model, trendData?.points);
 }
 
 function renderHomeTrendsModule() {
@@ -8975,67 +8388,6 @@ const HOME_PERIOD_MODULE_TITLES = { tool: 'home.tools', model: 'home.models', de
 // Before the first snapshot every usage module waits on it; limits and plugins stay live.
 const HOME_USAGE_MODULE_TITLES = { ...HOME_PERIOD_MODULE_TITLES, session: 'home.sessions', trends: 'home.activity' };
 
-function widgetSubscriptionUsageCostUsd(providerId) {
-  const id = String(providerId || '').trim().toLowerCase();
-  if (!id || subscriptionApi.isCustomProvider(id)) return null;
-  const costs = state.stats?.periods?.month?.clientCosts || {};
-  let total = 0;
-  for (const [client, value] of Object.entries(costs)) {
-    if (window.TokenMonitorLimitProviders.limitProviderForClient(client) !== id) continue;
-    total += Number(value) || 0;
-  }
-  return total > 0 ? total : null;
-}
-
-// Usage at API prices behind the subscriptions, over the window the hero shows.
-// A year or the whole span reads the monthly history; until that has loaded the
-// line is left out rather than set against a single month of usage.
-function widgetSubscriptionValue(list, today, scope) {
-  const monthly = state.homeHistory?.monthly;
-  if (scope !== 'month') {
-    // Asks only when the history signature has moved, so it is safe on every render.
-    void loadHomeHistory();
-    if (!(Array.isArray(monthly) && monthly.length > 0)) return null;
-  }
-  const monthClientCosts = state.stats?.periods?.month?.clientCosts || {};
-  const providerOf = (client) => window.TokenMonitorLimitProviders.limitProviderForClient(client);
-  return subscriptionApi.subscriptionValue(list, {
-    scope,
-    today,
-    currencyApi,
-    usageUsd: (providerId, from) => subscriptionApi.providerUsageUsd({ providerId, from, today, monthClientCosts, monthly, daily: state.homeHistory?.daily, providerOf })
-  });
-}
-
-// The hero's figures follow a scope switch the way the headline follows a
-// period switch: counted or rolled, per the number-animation setting. The page
-// is rebuilt on every render, so what each figure last read is kept by name and
-// the motion starts once the new page is in place.
-const subscriptionFigures = new Map();
-let subscriptionFigurePlays = [];
-function subscriptionFigure(el, key, value, format = subscriptionTotalText) {
-  const text = format(value);
-  const previous = subscriptionFigures.get(key);
-  subscriptionFigures.set(key, { value, text });
-  el.textContent = text;
-  if (!previous || previous.text === text || prefersReducedMotion()) return;
-  subscriptionFigurePlays.push(() => {
-    if (!el.isConnected) return;
-    const settle = tokenNumberAnimationApi.normalize(state.settings?.tokenNumberAnimation) === 'count'
-      ? tokenNumberAnimationApi.beginCount(el, previous.value, value, format, { toText: text })
-      : (() => {
-          el.textContent = previous.text;
-          return tokenNumberAnimationApi.beginRoll(el, previous.text, text, value > previous.value, null, null, { period: true });
-        })();
-    setTimeout(settle, tokenNumberAnimationApi.duration);
-  });
-}
-function playSubscriptionFigures() {
-  const plays = subscriptionFigurePlays;
-  subscriptionFigurePlays = [];
-  for (const play of plays) play();
-}
-
 // The editor is a sheet over the whole window, so the page opens it where it
 // is rather than sending the user to Settings first.
 function openSubscriptionSheet(action, id = '') {
@@ -9044,702 +8396,36 @@ function openSubscriptionSheet(action, id = '') {
   else if (action === 'edit' && id) beginSubscriptionEdit(id);
 }
 
-// Subscriptions read in the display currency: headline totals as whole units,
-// a single record at its own currency's precision.
-function subscriptionTotalText(usd) {
-  return subscriptionText.usdText(currencyApi, currentCurrency(), usd, { whole: true });
-}
-
-function subscriptionSectionHead(label, meta = '', action = null) {
-  const head = document.createElement('div');
-  head.className = 'subs-head';
-  const title = document.createElement('span');
-  title.className = 'subs-head-title';
-  title.textContent = label;
-  head.append(title);
-  if (meta) {
-    const metaEl = document.createElement('span');
-    metaEl.className = 'subs-head-meta';
-    metaEl.textContent = meta;
-    head.append(metaEl);
-  }
-  if (action) head.append(action);
-  return head;
-}
-
-// What a record's own line says: the account it is paid from, or the plan when
-// there is no account to name.
-function subscriptionRecordTitle(subscription, account, today, peers = null) {
-  return subscriptionText.recordRowTitle(subscription, subscriptionRowAccountLabel(subscription, account, peers),
-    subscriptionCurrentPlan(subscription, today).planName, t);
-}
-
-// The plan a record is on today; its top-level fields are the latest plan,
-// which a scheduled switch has not reached yet.
-function subscriptionCurrentPlan(subscription, today) {
-  return subscriptionApi.currentPeriod(subscription, today) || subscription;
-}
-
-// The detail line: the next date that matters (cadence already sits beside the
-// price on the right), or for a ledger this month's top-ups and the last one.
-function subscriptionRecordDetail(subscription, status, account, today) {
-  const locale = currentLocale();
-  const parts = [];
-  if (status === 'topup') {
-    parts.push(t('settings.subscriptions.topUpMonthMeta', {
-      total: subscriptionText.priceMinorText(currencyApi, subscription.currency, subscriptionApi.topUpMonthMinor(subscription, today))
-    }));
-    const last = subscriptionApi.lastTopUp(subscription);
-    if (last) parts.push(t('settings.subscriptions.topUpLastMeta', { date: subscriptionText.shortDateText(locale, last.date) }));
-    return { text: parts.join(' · '), urgent: false };
-  }
-  if (status === 'ended') {
-    const stop = subscriptionApi.coverageStopDate(subscription);
-    if (stop) parts.push(t('subscriptions.record.endedOn', { date: subscriptionText.shortDateText(locale, stop) }));
-    return { text: parts.join(' · '), urgent: false };
-  }
-  if (status === 'scheduled') {
-    parts.push(t('subscriptions.record.startsOn', { date: subscriptionText.shortDateText(locale, subscriptionApi.scheduledStartDate(subscription, today)) }));
-    return { text: parts.join(' · '), urgent: false };
-  }
-  const endDate = subscriptionApi.coverageEndDate(subscription, today);
-  const days = subscriptionApi.daysUntilRenewal(subscription, today);
-  if (endDate) {
-    const date = subscriptionText.shortDateText(locale, endDate);
-    parts.push(t(status === 'cancelling' ? 'settings.subscriptions.endsOn' : 'settings.subscriptions.renewsOn', { date }));
-  }
-  return { text: parts.join(' · '), urgent: days !== null && days <= 3 };
-}
-
-// What a record costs, in its own currency, and per what.
-function subscriptionRecordReading(subscription, status, today) {
-  if (status === 'topup') {
-    const total = subscriptionApi.topUpTotalMinor(subscription);
-    return { value: subscriptionText.priceMinorText(currencyApi, subscription.currency, total), aux: t('subscriptions.record.topUpTotal') };
-  }
-  const plan = subscriptionCurrentPlan(subscription, today);
-  return {
-    value: subscriptionText.priceMinorText(currencyApi, plan.currency, plan.amountMinor),
-    aux: `/ ${subscriptionText.cadenceText(t, plan)}`
-  };
-}
-
-function subscriptionDatePlusDays(date, days) {
-  const [year, month, day] = date.split('-').map(Number);
-  const shifted = new Date(Date.UTC(year, month - 1, day + days));
-  return shifted.toISOString().slice(0, 10);
-}
-
-// The current cycle as a ring with the days left inside; yellow inside three
-// days. A plan yet to start counts down to its first day, and a finished one
-// shows a stop mark, so the state always sits in the ring's place.
-function subscriptionCycleRing(subscription, status, today, balance = null) {
-  const color = subscriptionText.serviceColor(subscription, clientColors);
-  if (status === 'topup') {
-    if (balance?.fraction !== null && balance?.fraction !== undefined) {
-      return subscriptionUi.cycleRing({
-        fraction: balance.fraction,
-        label: `${Math.round(balance.fraction * 100)}%`,
-        urgent: balance.fraction < 0.2,
-        color,
-        title: t('subscriptions.record.balance', { balance: balance.text })
-      });
-    }
-    return subscriptionUi.cycleRing({
-      fraction: 0,
-      label: '—',
-      quiet: true,
-      color,
-      title: balance?.text ? t('subscriptions.record.balance', { balance: balance.text }) : t('settings.subscriptions.kindTopUp')
-    });
-  }
-  if (status === 'ended') {
-    const stop = subscriptionApi.coverageStopDate(subscription);
-    return subscriptionUi.cycleRing({
-      ended: true,
-      color,
-      title: stop ? t('subscriptions.record.endedOn', { date: subscriptionText.shortDateText(currentLocale(), stop) }) : t('subscriptions.status.ended')
-    });
-  }
-  if (status === 'scheduled') {
-    const start = subscriptionApi.scheduledStartDate(subscription, today);
-    return subscriptionUi.cycleRing({
-      scheduled: true,
-      label: String(subscriptionApi.daysBetween(today, start)),
-      color,
-      title: t('subscriptions.record.startsOn', { date: subscriptionText.shortDateText(currentLocale(), start) })
-    });
-  }
-  if (status !== 'active' && status !== 'cancelling') return null;
-  const progress = subscriptionApi.currentCycleProgress(subscription, today);
-  const days = subscriptionApi.daysUntilRenewal(subscription, today);
-  if (!progress || days === null) return null;
-  return subscriptionUi.cycleRing({
-    fraction: progress.elapsedDays / progress.totalDays,
-    label: String(days),
-    urgent: days <= 3,
-    color,
-    title: subscriptionText.daysText(t, days)
-  });
-}
-
-// A top-up ledger's remaining balance against what was put in, when the limits
-// page reads a balance for the bound account.
-function subscriptionBalanceReading(subscription, account, today) {
-  const win = (account?.windows || []).find((entry) => isCreditsWindow(entry));
-  const balance = win ? creditsAmount(account, win) : null;
-  if (balance === null || balance === undefined) return null;
-  const currency = String(win.currency || account?.balance?.currency || subscription.currency);
-  const poured = subscriptionApi.topUpCreditTotalInCurrency(subscription, currency, currencyApi);
-  const projection = subscriptionApi.topUpProjection(subscription, balance, today, { currencyApi, balanceCurrency: currency });
-  return {
-    text: formatMoney(balance, currency),
-    // Points cannot be set against money put in; the balance still shows.
-    fraction: poured > 0 && subscriptionApi.isMoneyCurrency(currency, currencyApi) ? Math.max(0, Math.min(1, balance / poured)) : null,
-    days: projection?.daysRemaining ?? null
-  };
-}
-
-function subscriptionRowNode(interactive) {
-  const row = document.createElement(interactive ? 'button' : 'div');
-  if (interactive) row.type = 'button';
-  row.className = 'subs-row';
-  return row;
-}
-
-function subscriptionRowText(nameText, subText, { tags = [], urgent = false } = {}) {
-  const main = document.createElement('span');
-  main.className = 'subs-row-main';
-  const name = document.createElement('span');
-  name.className = 'subs-row-name';
-  const label = document.createElement('span');
-  label.textContent = nameText;
-  name.append(label, ...tags);
-  main.append(name);
-  if (subText) {
-    const sub = document.createElement('span');
-    sub.className = 'subs-row-sub';
-    const text = document.createElement('span');
-    text.textContent = subText;
-    if (urgent) text.className = 'is-urgent';
-    sub.append(text);
-    main.append(sub);
-  }
-  return main;
-}
-
-function subscriptionReadingNode(value, aux, { urgent = false } = {}) {
-  const reading = document.createElement('span');
-  reading.className = 'subs-row-reading';
-  const valueEl = document.createElement('span');
-  valueEl.className = 'subs-row-value';
-  valueEl.textContent = value;
-  reading.append(valueEl);
-  if (aux) {
-    const auxEl = document.createElement('span');
-    auxEl.className = `subs-row-aux${urgent ? ' is-urgent' : ''}`;
-    auxEl.textContent = aux;
-    reading.append(auxEl);
-  }
-  return reading;
-}
-
-function subscriptionGroupAccountPeers(group, accounts = []) {
-  return accountIdentityApi.groupSubscriptionAccountPeers(group.records, {
-    accounts,
-    settings: state.settings,
-    slotLists: accountSlotLists,
-    isBound: subscriptionApi.isBoundSubscription,
-    matchAccount: subscriptionApi.matchProviderAccount
-  });
-}
-
-function subscriptionPeerMap(groups, accounts = []) {
-  const map = new Map();
-  for (const group of groups) {
-    const peers = subscriptionGroupAccountPeers(group, accounts);
-    for (const { subscription } of group.records) map.set(subscription.id, peers);
-  }
-  return map;
-}
-
-function subscriptionMultiAccountIds(groups, accounts = []) {
-  const ids = new Set();
-  for (const group of groups) {
-    if (subscriptionAccountCount(group, accounts) <= 1) continue;
-    for (const { subscription } of group.records) ids.add(subscription.id);
-  }
-  return ids;
-}
-
-function subscriptionUpcomingLabels(subscription, baseSub, { multiIds = null, accounts = [], peersBySubId = null } = {}) {
-  const service = subscriptionText.serviceLabel(subscription, t);
-  const bound = subscriptionApi.isBoundSubscription(subscription);
-  const namedUnbound = !bound && subscription.customAccountName && !subscriptionApi.isCustomProvider(subscription.provider);
-  if (!namedUnbound && !multiIds?.has(subscription.id)) return { title: service, sub: baseSub };
-  const account = bound ? subscriptionApi.matchProviderAccount(subscription, accounts) : null;
-  const peers = peersBySubId?.get(subscription.id) || null;
-  const label = subscriptionRowAccountLabel(subscription, account, peers) || String(subscription.note || '').trim();
-  if (!label || label === service) return { title: service, sub: baseSub };
-  return { title: label, sub: [service, baseSub].filter(Boolean).join(' · ') };
-}
-
-function subscriptionUpcomingRow(item, { interactive = true, multiIds = null, accounts = [], peersBySubId = null } = {}) {
-  const { subscription } = item;
-  const row = subscriptionRowNode(interactive);
-  row.dataset.key = `${subscription.id}:${item.date}`;
-  const day = subscriptionText.dayText(currentLocale(), item.date);
-  const { title, sub } = subscriptionUpcomingLabels(
-    subscription,
-    day,
-    { multiIds, accounts, peersBySubId }
-  );
-  const main = subscriptionRowText(
-    title,
-    sub,
-    { tags: item.planName && item.planName !== title ? [subscriptionUi.planTag(item.planName)] : [] }
-  );
-  const value = item.ends ? t('subscriptions.upcoming.ends') : subscriptionText.priceMinorText(currencyApi, item.currency, item.amountMinor);
-  row.append(subscriptionTile(subscription, 'sm'), main, subscriptionReadingNode(value, subscriptionText.daysText(t, item.days), { urgent: item.days <= 3 }));
-  if (interactive) row.addEventListener('click', () => openSubscriptionSheet('edit', subscription.id));
-  return row;
-}
-
-
-// The next 30 days as a line: today at the left, a pin per charge day.
-function subscriptionRunway(items, horizonDays = 30) {
-  const today = subscriptionApi.todayString();
-  const locale = currentLocale();
-  const mid = Math.round(horizonDays / 2);
-  return subscriptionUi.runway({
-    horizonDays,
-    todayLabel: t('subscriptions.editor.today'),
-    ticks: [
-      { days: mid, label: subscriptionText.shortDateText(locale, subscriptionDatePlusDays(today, mid)) },
-      { days: horizonDays, label: subscriptionText.shortDateText(locale, subscriptionDatePlusDays(today, horizonDays)) }
-    ],
-    items: items.map((item) => ({
-      days: item.days,
-      urgent: item.days <= 3,
-      tiles: [subscriptionTile(item.subscription, 'sm')]
-    })),
-    ariaLabel: t('subscriptions.upcoming.title')
-  });
-}
-
-function subscriptionAccountCount(group, accounts = []) {
-  // Records resolving to one account count once; an unbound record is its own.
-  const { peers } = subscriptionGroupAccountPeers(group, accounts);
-  const unbound = group.records.filter(({ subscription }) => !subscriptionApi.isBoundSubscription(subscription)).length;
-  return peers.length + unbound;
-}
-
-function subscriptionAccountRow(record, accounts, today, peers = null) {
-  const { subscription, status } = record;
-  const account = subscriptionApi.isBoundSubscription(subscription) ? subscriptionApi.matchProviderAccount(subscription, accounts) : null;
-  const unbound = !subscriptionApi.isBoundSubscription(subscription) && !subscriptionApi.isCustomProvider(subscription.provider);
-  const row = subscriptionRowNode(true);
-  row.classList.add('subs-acc', `is-${status}`);
-  row.dataset.key = subscription.id;
-  const tags = [];
-  const title = subscriptionRecordTitle(subscription, account, today, peers);
-  const planName = subscriptionCurrentPlan(subscription, today).planName;
-  if (planName && planName !== title) tags.push(subscriptionUi.planTag(planName));
-  if (status === 'topup' && title !== t('settings.subscriptions.kindTopUp')) tags.push(subscriptionUi.planTag(t('settings.subscriptions.kindTopUp'), 'topup'));
-  if (unbound) tags.push(subscriptionUi.planTag(t('subscriptions.summary.unbound')));
-  const detail = subscriptionRecordDetail(subscription, status, account, today);
-  let detailText = detail.text;
-  const balance = status === 'topup' ? subscriptionBalanceReading(subscription, account, today) : null;
-  if (balance) {
-    detailText = [t('subscriptions.record.balance', { balance: balance.text }),
-      balance.days !== null ? t('subscriptions.record.lastsDays', { days: balance.days }) : ''].filter(Boolean).join(' · ');
-  }
-  const main = subscriptionRowText(title, detailText, { tags, urgent: detail.urgent });
-  if (subscription.note) {
-    const note = document.createElement('span');
-    note.className = 'subs-row-sub';
-    note.textContent = subscription.note;
-    main.append(note);
-  }
-  const reading = subscriptionRecordReading(subscription, status, today);
-  const end = document.createElement('span');
-  end.className = 'subs-row-end';
-  end.append(subscriptionReadingNode(reading.value, reading.aux));
-  const ring = subscriptionCycleRing(subscription, status, today, balance);
-  if (ring) end.append(ring);
-  else {
-    const spacer = document.createElement('span');
-    spacer.className = 'subs-ring-spacer';
-    end.append(spacer);
-  }
-  row.append(main, end);
-  row.setAttribute('aria-label', [subscriptionText.serviceLabel(subscription, t), main.textContent, reading.value].join(', '));
-  row.addEventListener('click', () => openSubscriptionSheet('edit', subscription.id));
-  return row;
-}
-
-function subscriptionServiceCard(group, accounts, today, paidUsd = 0) {
-  const lead = group.records[0].subscription;
-  const card = document.createElement('section');
-  card.className = `subs-card subs-service${group.ended ? ' is-ended' : ''}`;
-  card.dataset.key = group.key;
-  const head = document.createElement('div');
-  head.className = 'subs-row subs-service-head';
-  const facts = [];
-  const accountCount = subscriptionAccountCount(group, accounts);
-  if (accountCount > 1) facts.push(t('subscriptions.group.accounts', { count: accountCount }));
-  const usage = group.ended ? null : widgetSubscriptionUsageCostUsd(group.provider);
-  const multiple = usage === null ? null : subscriptionApi.valueMultiple(group.monthlyUsd, usage);
-  if (multiple !== null) facts.push(t('subscriptions.group.value', { multiple: multiple.toFixed(1) }));
-  // What this service has cost so far, beside what it costs a month; for a
-  // finished service that total is the only figure left to show.
-  if (paidUsd > 0 && group.monthlyUsd > 0) facts.push(t('subscriptions.group.paidTotal', { total: subscriptionTotalText(paidUsd) }));
-  const main = subscriptionRowText(subscriptionText.serviceLabel(lead, t), facts.join(' · '));
-  head.append(subscriptionTile(lead, 'md'), main);
-  if (group.monthlyUsd > 0) {
-    head.append(subscriptionReadingNode(subscriptionTotalText(group.monthlyUsd), `/ ${t('settings.subscriptions.unitMonth')}`));
-  } else if (paidUsd > 0) {
-    head.append(subscriptionReadingNode(subscriptionTotalText(paidUsd), t('subscriptions.group.paidLabel')));
-  } else {
-    head.append(document.createElement('span'));
-  }
-  card.append(head);
-  // A live service folds its finished records under a count at its foot, as
-  // the page folds finished services; a finished service shows them all.
-  const peers = subscriptionGroupAccountPeers(group, accounts);
-  const ended = group.ended ? [] : group.records.filter(({ status }) => status === 'ended');
-  for (const record of group.records) {
-    if (!ended.includes(record)) card.append(subscriptionAccountRow(record, accounts, today, peers));
-  }
-  if (ended.length) {
-    const { toggle, body } = subscriptionUi.foldSection({
-      label: t('subscriptions.view.endedServices', { count: ended.length }),
-      open: state.subscriptionsEndedOpen.has(group.key),
-      className: 'subs-acc-fold',
-      reducedMotion: prefersReducedMotion,
-      onToggle: (open) => {
-        if (open) state.subscriptionsEndedOpen.add(group.key);
-        else state.subscriptionsEndedOpen.delete(group.key);
-      }
-    });
-    for (const record of ended) body.append(subscriptionAccountRow(record, accounts, today, peers));
-    card.append(toggle, body);
-  }
-  return card;
-}
-
-// The hero answers one of three questions — what this costs a month, what has
-// gone out this year, what has gone out since the first payment — chosen in the
-// title bar's range tabs; the primary total pins above Back to Home like
-// TOTAL TOKENS while the share bar, legend and value row scroll with the page.
-function subscriptionHero(list, groups, today, spend) {
-  const scope = ['month', 'year', 'all'].includes(state.subscriptionsHeroScope) ? state.subscriptionsHeroScope : 'month';
-  const monthlyUsd = groups.reduce((total, group) => total + group.monthlyUsd, 0);
-  const roi = widgetSubscriptionValue(list, today, scope);
-  const [year, month] = today.split('-').map(Number);
-  const paid = scope === 'year' ? spend.year : spend.all;
-  const totalUsd = scope === 'month' ? monthlyUsd : paid.totalUsd;
-  const groupUsd = (group) => (scope === 'month' ? group.monthlyUsd : paid.byGroup[group.key] || 0);
-  const eyebrow = document.createElement('div');
-  eyebrow.className = 'subs-eyebrow';
-  const eyebrowLabel = document.createElement('span');
-  eyebrowLabel.textContent = t({ month: 'subscriptions.hero.monthlySpend', year: 'subscriptions.dashboard.yearToDate', all: 'subscriptions.dashboard.lifetime' }[scope]);
-  eyebrow.append(eyebrowLabel);
-  if (scope === 'month') {
-    const eyebrowMonth = document.createElement('span');
-    eyebrowMonth.textContent = subscriptionUi.monthTitle(currentLocale(), year, month);
-    eyebrow.append(eyebrowMonth);
-  }
-
-  const figure = document.createElement('div');
-  figure.className = 'subs-hero-figure';
-  const amount = document.createElement('div');
-  amount.className = 'subs-amount';
-  const amountValue = document.createElement('span');
-  amountValue.className = 'subs-amount-value';
-  subscriptionFigure(amountValue, 'total', totalUsd);
-  amount.append(amountValue);
-  if (scope === 'month') {
-    const amountUnit = document.createElement('span');
-    amountUnit.className = 'subs-amount-unit';
-    amountUnit.textContent = `/ ${t('settings.subscriptions.unitMonth')}`;
-    amount.append(amountUnit);
-  }
-  const statuses = list.map((entry) => subscriptionApi.subscriptionStatus(entry, today));
-  const live = statuses.filter((status) => status === 'active' || status === 'cancelling').length;
-  const ledgers = statuses.filter((status) => status === 'topup').length;
-  const sub = document.createElement('div');
-  sub.className = 'subs-hero-sub';
-  const since = spend.since ? spend.since.split('-').map(Number) : null;
-  sub.textContent = (scope === 'month'
-    ? [
-        t('subscriptions.hero.annualized', { total: subscriptionTotalText(monthlyUsd * 12) }),
-        t('subscriptions.hero.liveCount', { count: live }),
-        ledgers ? t('subscriptions.hero.ledgerCount', { count: ledgers }) : ''
-      ]
-    : [
-        scope === 'year'
-          ? t('subscriptions.dashboard.yearToDateSub', { year })
-          : since ? t('subscriptions.hero.paidSince', { date: subscriptionUi.monthTitle(currentLocale(), since[0], since[1]) }) : '',
-        t('subscriptions.hero.paymentCount', { count: paid.count })
-      ]).filter(Boolean).join(' · ');
-  figure.append(amount, sub);
-
-  const summary = [eyebrow, figure];
-  const paying = groups.filter((group) => groupUsd(group) > 0).sort((a, b) => groupUsd(b) - groupUsd(a));
-  if (paying.length) {
-    summary.push(subscriptionUi.shareBar(paying.map((group) => ({
-      weight: groupUsd(group),
-      color: subscriptionText.serviceColor(group.records[0].subscription, clientColors),
-      customColor: subscriptionApi.isCustomProvider(group.provider)
-    }))));
-    const legend = document.createElement('div');
-    legend.className = 'subs-legend';
-    for (const group of paying.slice(0, 4)) {
-      const item = document.createElement('span');
-      item.className = 'subs-legend-item';
-      const label = document.createElement('span');
-      label.textContent = subscriptionTotalText(groupUsd(group));
-      item.append(subscriptionTile(group.records[0].subscription, 'xs'), label);
-      item.setAttribute('aria-label', `${subscriptionText.serviceLabel(group.records[0].subscription, t)} ${label.textContent}`);
-      legend.append(item);
-    }
-    if (paying.length > 4) {
-      const more = document.createElement('span');
-      more.className = 'subs-legend-item subs-legend-more';
-      more.textContent = `+${paying.length - 4}`;
-      legend.append(more);
-    }
-    summary.push(legend);
-  }
-
-  const details = document.createElement('section');
-  details.className = 'subs-card subs-hero';
-
-  if (roi) {
-    const row = document.createElement('div');
-    row.className = 'subs-roi';
-    const label = document.createElement('span');
-    label.className = 'subs-roi-label';
-    const labelText = document.createElement('span');
-    labelText.textContent = t('subscriptions.hero.usageValue');
-    const labelValue = document.createElement('strong');
-    subscriptionFigure(labelValue, 'usage', roi.usageUsd);
-    label.append(labelText, labelValue);
-    const value = document.createElement('span');
-    value.className = `subs-roi-value${roi.multiple >= 1 ? ' is-good' : ''}`;
-    const multiple = document.createElement('strong');
-    subscriptionFigure(multiple, 'multiple', roi.multiple, (current) => `${current.toFixed(1)}×`);
-    const caption = document.createElement('span');
-    caption.textContent = t('subscriptions.hero.valueMultiple');
-    value.append(multiple, caption);
-    row.append(label, value);
-    details.append(row);
-  }
-  return { summary, details: details.childNodes.length ? details : null };
-}
-
-// The last twelve months as each month's share of what was running, stacked by
-// service in the colours the hero uses.
-function subscriptionSpendBars(list, groups, today) {
-  const colorByKey = new Map(groups.map((group) => [group.key, subscriptionText.serviceColor(group.records[0].subscription, clientColors)]));
-  const history = subscriptionApi.monthlySpendHistory(list, currencyApi, 12, today);
-  return subscriptionUi.spendBars({
-    ariaLabel: t('subscriptions.chart.title'),
-    columns: history.map((bucket, index) => {
-      const month = Number(bucket.month.slice(5, 7));
-      return {
-        value: bucket.totalUsd,
-        valueText: bucket.totalUsd > 0 ? subscriptionTotalText(bucket.totalUsd) : '',
-        label: String(month),
-        current: index === history.length - 1,
-        segments: Object.entries(bucket.byProvider || {}).map(([key, usd]) => ({
-          weight: usd,
-          color: colorByKey.get(key.startsWith('custom:') ? key.toLowerCase() : key) || '',
-          customColor: key.startsWith('custom:')
-        }))
-      };
-    })
-  });
-}
+const widgetSubscriptions = window.TokenMonitorWidgetSubscriptions.createWidgetSubscriptions({
+  model: window.TokenMonitorWidgetSubscriptionModel.createWidgetModel(
+    subscriptionApi, currencyApi, window.TokenMonitorLimitProviders.limitProviderForClient, subscriptionGroupAccountPeers
+  ),
+  subscriptionApi, subscriptionText, subscriptionUi, currencyApi, tokenNumberAnimationApi,
+  clientColors, t, currentLocale, currentCurrency, prefersReducedMotion,
+  numberAnimation: () => state.settings?.tokenNumberAnimation,
+  homeShell: meta => homeModuleShell('subscriptions', t('home.subscriptions'), 'subscriptions', meta),
+  openSubscriptionSheet, subscriptionDisplayAccounts, subscriptionTile, subscriptionRowAccountLabel,
+  subscriptionRecordTitle, subscriptionCurrentPlan, isCreditsWindow, creditsAmount, formatMoney
+});
 
 function renderHomeSubscriptionsModule() {
-  const list = subscriptionList();
-  // Unobtrusive when empty: don't take space on Home until the user records a subscription.
-  if (list.length === 0) return null;
-  const today = subscriptionApi.todayString();
-  const monthlyUsd = subscriptionApi.monthlyTotalUsd(list, currencyApi, today);
-  const meta = `${subscriptionTotalText(monthlyUsd)} / ${t('settings.subscriptions.unitMonth')}`;
-  const { module, body } = homeModuleShell('subscriptions', t('home.subscriptions'), 'subscriptions', meta);
-  const upcoming = subscriptionApi.upcomingCharges(list, today, 30);
-  if (upcoming.length === 0) {
-    const quiet = document.createElement('div');
-    quiet.className = 'subs-row subs-upcoming-empty';
-    const text = document.createElement('span');
-    text.className = 'subs-row-sub';
-    text.textContent = t('subscriptions.upcoming.empty');
-    quiet.append(text);
-    body.append(quiet);
-    return module;
-  }
-  const runway = document.createElement('div');
-  runway.className = 'home-subs-runway';
-  runway.append(subscriptionRunway(upcoming));
-  body.append(runway);
-  // The module itself is the link to the page; rows here are not buttons.
-  const accounts = subscriptionDisplayAccounts();
-  const groups = subscriptionApi.groupSubscriptionsByService(list, currencyApi, today);
-  const multiIds = subscriptionMultiAccountIds(groups, accounts);
-  const peersBySubId = subscriptionPeerMap(groups, accounts);
   const count = homeModulePreferencesApi.homeModuleCount(state.settings, 'subscriptions') || 3;
-  for (const item of upcoming.slice(0, count)) body.append(subscriptionUpcomingRow(item, { interactive: false, multiIds, accounts, peersBySubId }));
-  return module;
-}
-
-function syncSubscriptionScopeTabs() {
-  const nav = els.subscriptionScopeTabs;
-  if (!nav) return;
-  const tabs = [...nav.querySelectorAll('.tab')];
-  const index = Math.max(0, tabs.findIndex((tab) => tab.dataset.scope === state.subscriptionsHeroScope));
-  tabs.forEach((tab, i) => {
-    tab.classList.toggle('active', i === index);
-    tab.setAttribute('aria-pressed', String(i === index));
-  });
-  nav.style.setProperty('--period-index', String(index));
+  return widgetSubscriptions.renderHome(subscriptionList(), subscriptionApi.todayString(), count);
 }
 
 function renderSubscriptionsPanel() {
-  const panel = els.subscriptionsPanel;
-  if (!panel) return;
-  syncSubscriptionScopeTabs();
-  const today = subscriptionApi.todayString();
-  const list = subscriptionList();
-  const frag = document.createDocumentFragment();
-
-  if (list.length === 0) {
-    const emptySpend = {
-      since: null,
-      year: { totalUsd: 0, count: 0, byGroup: {} },
-      all: { totalUsd: 0, count: 0, byGroup: {} }
-    };
-    const { summary } = subscriptionHero(list, [], today, emptySpend);
-    els.subscriptionTotalPanel?.replaceChildren(...summary);
-    els.subscriptionTotalPanel?.classList.remove('hidden');
-
-    const empty = document.createElement('section');
-    empty.className = 'subs-card subs-empty-card';
-    const title = document.createElement('div');
-    title.className = 'home-empty-title';
-    title.textContent = t('subscriptions.empty.title');
-    const body = document.createElement('div');
-    body.className = 'home-empty-body';
-    body.textContent = t('subscriptions.empty.body');
-    const add = document.createElement('button');
-    add.type = 'button';
-    add.className = 'home-empty-action';
-    add.dataset.icon = 'plus';
-    add.textContent = t('settings.subscriptions.add');
-    add.addEventListener('click', () => openSubscriptionSheet('add'));
-    empty.append(title, body, add);
-
-    const ghostWrap = document.createElement('div');
-    ghostWrap.className = 'subs-empty-ghost';
-    ghostWrap.setAttribute('aria-hidden', 'true');
-    ghostWrap.append(subscriptionSectionHead(t('subscriptions.view.services'), ''));
-    const ghostList = document.createElement('div');
-    ghostList.className = 'ghost-list subs-ghost-list';
-    ghostList.append(
-      subscriptionUi.ghostServiceCard({ size: 'md', rows: 2 }),
-      subscriptionUi.ghostServiceCard({ size: 'md', rows: 1 })
-    );
-    ghostWrap.append(ghostList);
-
-    frag.append(empty, ghostWrap);
-    // Focus on a record that is gone moves to the one thing left to do.
-    const hadFocus = panel.contains(document.activeElement);
-    panel.replaceChildren(frag);
-    if (hadFocus) add.focus({ preventScroll: true });
-    playSubscriptionFigures();
-    return;
-  }
-
-  const accounts = subscriptionDisplayAccounts();
-  const groups = subscriptionApi.groupSubscriptionsByService(list, currencyApi, today);
-
-  const since = subscriptionApi.firstPaidDate(list, today);
-  const spend = {
-    since,
-    year: subscriptionApi.paidBetween(list, currencyApi, `${today.slice(0, 4)}-01-01`, today, today),
-    all: subscriptionApi.paidBetween(list, currencyApi, since || today, today, today)
-  };
-
-  // The money at a glance — a month, this year or to date — pins above Back to
-  // Home like TOTAL TOKENS so it stays anchored while scrolling or opening
-  // Settings; the value row stays in the scrollable panel.
-  const { summary, details } = subscriptionHero(list, groups, today, spend);
-  els.subscriptionTotalPanel?.replaceChildren(...summary);
-  els.subscriptionTotalPanel?.classList.remove('hidden');
-  if (details) frag.append(details);
-
-  const upcoming = subscriptionApi.upcomingCharges(list, today, 30);
-  if (upcoming.length) {
-    const multiIds = subscriptionMultiAccountIds(groups, accounts);
-    const peersBySubId = subscriptionPeerMap(groups, accounts);
-    frag.append(subscriptionSectionHead(t('subscriptions.upcoming.title'), t('subscriptions.upcoming.next30', { total: subscriptionTotalText(subscriptionApi.upcomingChargesUsd(list, currencyApi, today, 30)) })));
-    const card = document.createElement('section');
-    card.className = 'subs-card subs-upcoming';
-    card.append(subscriptionRunway(upcoming));
-    for (const item of upcoming.slice(0, 3)) card.append(subscriptionUpcomingRow(item, { multiIds, accounts, peersBySubId }));
-    frag.append(card);
-  }
-
-  const live = groups.filter((group) => !group.ended);
-  const ended = groups.filter((group) => group.ended);
-  // Adding sits on the list it adds to, small like a service group's own add,
-  // rather than as a button at the foot of a long page.
-  const add = document.createElement('button');
-  add.type = 'button';
-  add.className = 'subscription-group-add subs-head-add';
-  add.textContent = '+';
-  add.setAttribute('aria-label', t('settings.subscriptions.add'));
-  add.addEventListener('click', () => openSubscriptionSheet('add'));
-  frag.append(subscriptionSectionHead(t('subscriptions.view.services'), t('subscriptions.view.servicesMeta', { services: live.length, records: list.length }), add));
-  for (const group of live) frag.append(subscriptionServiceCard(group, accounts, today, spend.all.byGroup[group.key]));
-  if (ended.length) {
-    const { toggle, body } = subscriptionUi.foldSection({
-      label: t('subscriptions.view.endedServices', { count: ended.length }),
-      lead: subscriptionUi.tileStack(ended.map((group) => subscriptionTile(group.records[0].subscription, 'xs')), 4),
-      open: state.subscriptionsShowEnded === true,
-      className: 'subs-services-fold',
-      reducedMotion: prefersReducedMotion,
-      onToggle: (open) => { state.subscriptionsShowEnded = open; }
-    });
-    for (const group of ended) body.append(subscriptionServiceCard(group, accounts, today, spend.all.byGroup[group.key]));
-    frag.append(toggle, body);
-  }
-
-  frag.append(subscriptionSectionHead(t('subscriptions.chart.title'), t('subscriptions.chart.months', { count: 12 })));
-  const chartCard = document.createElement('section');
-  chartCard.className = 'subs-card subs-spend';
-  chartCard.append(subscriptionSpendBars(list, groups, today));
-  frag.append(chartCard);
-
-
-  // A redraw replaces every control; keyboard focus stays on the same one,
-  // found by the record it belongs to, or by its place among its kind.
-  const active = panel.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement) : null;
-  const activeKey = active?.closest('[data-key]')?.getAttribute('data-key') || '';
-  const activeClass = active?.classList.length ? `.${[...active.classList].map((name) => CSS.escape(name)).join('.')}` : '';
-  const activeIndex = activeClass ? [...panel.querySelectorAll(activeClass)].indexOf(/** @type {HTMLElement} */ (active)) : -1;
-  const scrollTop = panel.scrollTop;
-  panel.replaceChildren(frag);
-  panel.scrollTop = scrollTop;
-  if (activeClass) {
-    const scope = activeKey ? panel.querySelector(`[data-key="${CSS.escape(activeKey)}"]`) : null;
-    const same = scope ? (scope.matches(activeClass) ? scope : scope.querySelector(activeClass)) : panel.querySelectorAll(activeClass)[activeIndex];
-    /** @type {HTMLElement | null | undefined} */ (same)?.focus({ preventScroll: true });
-  }
-  playSubscriptionFigures();
+  if (!els.subscriptionsPanel) return;
+  const scope = ['month', 'year', 'all'].includes(state.subscriptionsHeroScope) ? state.subscriptionsHeroScope : 'month';
+  // The loader deduplicates by history signature, including while a request is in flight.
+  if (scope !== 'month') void loadHomeHistory();
+  widgetSubscriptions.renderPanel({
+    panel: els.subscriptionsPanel, totalPanel: els.subscriptionTotalPanel, scopeTabs: els.subscriptionScopeTabs,
+    list: subscriptionList(), today: subscriptionApi.todayString(), scope,
+    usage: {
+      monthClientCosts: state.stats?.periods?.month?.clientCosts || {},
+      monthly: state.homeHistory?.monthly, daily: state.homeHistory?.daily
+    }
+  });
 }
 
 function renderHome() {
@@ -9765,7 +8451,7 @@ function renderHome() {
     empty.append(title, body, action);
     const current = els.homePanel.querySelector('.home-empty');
     if (current) rendererDom.reconcile(current, empty);
-    else els.homePanel.replaceChildren(rendererDom.reconcile(null, empty));
+    else els.homePanel.replaceChildren(els.recapCard, rendererDom.reconcile(null, empty));
     updateHomeActivity();
     return;
   }
@@ -9801,7 +8487,7 @@ function renderHome() {
   // pushes must not discard focused drafts or cancel captured drawing gestures.
   // A module-level selector places author controls beside the module. Reorder
   // those outlets with their anchor instead of moving them back after rendering.
-  const ordered = nodes.flatMap(node => [node, ...pluginContent?.nodesFor(node) || []]);
+  const ordered = [els.recapCard, ...nodes.flatMap(node => [node, ...pluginContent?.nodesFor(node) || []])];
   ordered.forEach((node, index) => {
     const current = els.homePanel.children[index];
     if (node === current) return;
@@ -9914,19 +8600,35 @@ function render({ fromSearch = false } = {}) {
   // Composition supplies current native anchors/context below. Do not dispatch
   // an extra update with the previous composition options first.
   pluginViewHost?.refreshContext({ includeContent: false });
-  if (pluginContent) {
-    const target = `main.${state.breakdown}.content`;
-    const roots = { home: els.homePanel, limits: els.limitsPanel, trends: els.trendsPanel, subscriptions: els.subscriptionsPanel, status: els.serviceStatusPanel };
-    const native = state.breakdown === 'session' && state.openSession ? els.sessionDetail : roots[state.breakdown] || els.breakdown;
-    const visible = visibleStatsSurface() === 'main' && !isSettingsPanelOpen() && !isRendererWindowHidden() && !state.floatingBubble.collapsed;
-    pluginContent.retain(visible ? [target, 'main.navigation.content'] : []);
-    if (visible && !state.breakdown.startsWith('plugin:')) pluginContent.render(target, native, {
-      surface: 'page', period: state.period, source: state.settings?.hubMode, stats: state.stats,
-      navigate: openViewFromTray, session: state.openSession
-    });
-  }
-
+  renderMainPluginContent();
 }
+
+function isMainPluginContentVisible(settingsOpen = isSettingsPanelOpen()) {
+  return !settingsOpen && visibleStatsSurface() === 'main';
+}
+
+function renderNavigationPluginContent() {
+  if (isMainPluginContentVisible()) {
+    pluginContent?.render('main.navigation.content', els.viewSwitcher, { surface: 'page', navigate: openViewFromTray });
+  }
+}
+
+function renderMainPluginContent() {
+  if (!pluginContent) return;
+  const settingsOpen = isSettingsPanelOpen();
+  const visible = isMainPluginContentVisible(settingsOpen);
+  mainPluginContentRestoreBreakdown = settingsOpen ? state.breakdown : null;
+  const target = `main.${state.breakdown}.content`;
+  pluginContent.retain(visible ? [target, 'main.navigation.content'] : []);
+  if (!visible || state.breakdown.startsWith('plugin:')) return;
+  const roots = { home: els.homePanel, limits: els.limitsPanel, trends: els.trendsPanel, subscriptions: els.subscriptionsPanel, status: els.serviceStatusPanel };
+  const native = state.breakdown === 'session' && state.openSession ? els.sessionDetail : roots[state.breakdown] || els.breakdown;
+  pluginContent.render(target, native, {
+    surface: 'page', period: state.period, source: state.settings?.hubMode, stats: state.stats,
+    navigate: openViewFromTray, session: state.openSession
+  });
+}
+
 // Startup shows the window before the first snapshot lands. Until it does, each
 // view keeps its shape with pending ghosts instead of the page's static zeros.
 function renderStatsPending() {
@@ -9960,7 +8662,9 @@ function renderAppContent({ fromSearch = false } = {}) {
     if (!surface) statsRenderScheduler.request();
     return;
   }
+  state.searchRowsCache = null;
   ensureBreakdownVisible();
+  if (state.breakdown !== 'session') sessionRowLabelCache.entries = null;
   loadReasonixSessionList();
   syncSessionSearchChrome();
   if (state.breakdown !== 'session' || state.openSession) {
@@ -10011,14 +8715,26 @@ function renderAppContent({ fromSearch = false } = {}) {
   }
   warmSyncedFixedPeriod();
   if (state.openSession && state.breakdown !== 'session') { state.openSession = null; els.sessionDetail.classList.add('hidden'); rendererDom.clear(els.sessionDetail); els.sessionDetailHead.classList.add('hidden'); rendererDom.clear(els.sessionDetailHead); }
-  if (state.openSession) { els.sessionDetail.classList.remove('hidden'); els.sessionDetailHead.classList.remove('hidden'); } else { els.sessionDetail.classList.add('hidden'); els.sessionDetailHead.classList.add('hidden'); }
   const period = state.stats.periods?.[state.period] || { totalTokens: 0, costUsd: 0, clients: {} };
   const { fixedUnavailable, detailUnavailable } = periodContentAvailability();
-  const periodHeld = fixedUnavailable || detailUnavailable;
-  const messageKey = periodHeld && !PERIOD_INDEPENDENT_VIEWS.has(state.breakdown)
-    ? fixedPeriodMessageKey(state.fixedPeriodSnapshot, detailUnavailable ? state.breakdown : '') : '';
-  // An open session detail has no ghost of its own, so it keeps the message.
-  state.periodLoadingReason = PERIOD_LOADING_KEYS.has(messageKey) && !state.openSession ? t(messageKey) : '';
+  // A first pull has totals but no list. Don't substitute model rows for
+  // sessions or projects. A refresh can keep showing its same-source list.
+  const waitingForList = allTimeSessionsNeeded() && state.stats.snapshot && !allTimeSessions.loaded();
+  // Keep the selection while TOTAL loads, without showing the previous period's detail.
+  const showSessionDetail = state.openSession && !waitingForList;
+  els.sessionDetail.classList.toggle('hidden', !showSessionDetail);
+  els.sessionDetailHead.classList.toggle('hidden', !showSessionDetail);
+  const periodHeld = fixedUnavailable || detailUnavailable || waitingForList;
+  let messageKey = '';
+  if (waitingForList) {
+    const loading = allTimeSessions.loading();
+    messageKey = state.breakdown === 'session'
+      ? (loading ? 'periodRange.sessionLoading' : 'periodRange.sessionUnavailable')
+      : (loading ? 'periodRange.projectLoading' : 'periodRange.projectUnavailable');
+  } else if (periodHeld && !PERIOD_INDEPENDENT_VIEWS.has(state.breakdown)) {
+    messageKey = fixedPeriodMessageKey(state.fixedPeriodSnapshot, detailUnavailable ? state.breakdown : '');
+  }
+  state.periodLoadingReason = PERIOD_LOADING_KEYS.has(messageKey) && !showSessionDetail ? t(messageKey) : '';
   // A cold start's first scan may not have reached this window yet, with no
   // earlier reading to stand in for it: its zero is not known to be no usage.
   const totalUnknown = fixedUnavailable || state.stats.pendingPeriods?.includes(state.period) === true;
@@ -10132,7 +8848,7 @@ function renderAppContent({ fromSearch = false } = {}) {
     els.subscriptionsPanel?.classList.add('hidden');
     els.serviceStatusPanel?.classList.remove('hidden');
     renderServiceStatus();
-  } else if (state.openSession) {
+  } else if (showSessionDetail) {
     // session-detail view replaces the breakdown list; keep both the list and
     // limits hidden so a periodic re-render doesn't surface them over the detail.
     els.limitsPanel.classList.add('hidden');
@@ -10177,18 +8893,19 @@ function renderAppContent({ fromSearch = false } = {}) {
     }
     const projectStats = state.breakdown === 'project' && state.period === 'allTime'
       ? readAllTimeProjects(state.stats, state.settings) : state.stats;
-    const rows = projectStats === state.stats ? rowsForPeriod(period) : projectRowsForPeriod(projectStats.periods.allTime, projectStats);
-    state.sessionRowsCache = state.breakdown === 'session'
-      ? { stats: state.stats, period: state.period, rows }
-      : null;
     let incompleteHint = '';
     if (state.breakdown === 'project' && projectRowsApi.projectBreakdownIncomplete(projectStats, state.period)) {
       incompleteHint = 'projects.incomplete';
     } else if (state.breakdown === 'session' && sessionBreakdownIncomplete()) {
       incompleteHint = 'sessions.incomplete';
     }
-    renderRows(rows, { incompleteHint, fromSearch });
-    if (state.breakdown === 'session') scheduleSessionStatusRepaint(period, incompleteHint);
+    if (state.breakdown === 'session') {
+      renderSessionList(period, { incompleteHint, fromSearch });
+    } else {
+      const rows = projectStats === state.stats ? rowsForPeriod(period) : projectRowsForPeriod(projectStats.periods.allTime, projectStats);
+      if (state.breakdown === 'model' && isBreakdownSearchOpen()) cacheSearchRows(rows);
+      renderRows(rows, { incompleteHint, fromSearch });
+    }
   }
   
   renderFloatingBubbleContent();
@@ -10354,7 +9071,7 @@ async function refreshStats(options = {}) {
       statsRenderScheduler.request();
       void warmFixedPeriodHistory(fixedPeriodRefresh);
     }
-    maybeUpdateBarsIcon();
+    maybeUpdateBarsIcon({ coalesceLiveRate: options.streamCache === true });
     if (feedback) settleRefreshButtonState('refreshed');
   } catch (error) {
     // The dot colour shows the offline state and the reason lives in the
@@ -10417,9 +9134,8 @@ function setBreakdown(breakdown, options = {}) {
   }
   state.homeReturnVisible = options.fromHome === true && state.breakdown === 'home' && next !== 'home';
   state.breakdown = next;
-  state.sessionSearchOpen = false;
-  state.sessionSearchQuery = '';
-  sessionSearchComposing = false;
+  resetSessionSearch();
+  state.searchRowsCache = null;
   syncPluginLimitsDemand();
   state.sessionPage = 0;
   state.rowSignature = '';
@@ -11184,6 +9900,8 @@ function applyFloatingBubbleState(payload = {}, options = {}) {
       }
     }
   }
+  // The recap invitation would cover it too, and is a card on Home afterwards.
+  if (state.floatingBubble.collapsed) recapInvite.putAside();
   const title = t('floatingBubble.expand');
   if (els.floatingBubbleTab) {
     els.floatingBubbleTab.setAttribute('aria-label', title);
@@ -11349,6 +10067,7 @@ function handleDocumentHoverLeave() {
 }
 
 let floatingBubbleDrag = null;
+let pendingBubbleDrop = null;
 
 function floatingBubblePointerOffset(event) {
   const rect = els.floatingBubbleTab?.getBoundingClientRect?.();
@@ -11377,12 +10096,13 @@ function finishFloatingBubbleDrag(pointerId) {
 
 function handleFloatingBubblePointerDown(event) {
   if (!state.floatingBubble.collapsed || event.button !== 0) return;
+  pendingBubbleDrop = null;
   clearHoverRevealTimer();
   floatingBubbleDrag = {
     pointerId: event.pointerId,
     startX: event.screenX,
     startY: event.screenY,
-    ...floatingBubblePointerOffset(event),
+    offset: floatingBubblePointerOffset(event),
     moved: false
   };
   els.floatingBubbleTab?.setPointerCapture?.(event.pointerId);
@@ -11392,19 +10112,39 @@ function handleFloatingBubblePointerDown(event) {
 function handleFloatingBubblePointerMove(event) {
   const drag = floatingBubbleDrag;
   if (!drag || drag.pointerId !== event.pointerId) return;
+  if (drag.native) return;
   const totalDx = event.screenX - drag.startX;
   const totalDy = event.screenY - drag.startY;
   if (!drag.moved && Math.hypot(totalDx, totalDy) < 4) return;
+  const firstMove = !drag.moved;
   drag.moved = true;
   els.floatingBubbleTab?.classList.add('dragging');
-  const move = window.tokenMonitor.moveFloatingBubble?.({
-    offsetX: drag.offsetX,
-    offsetY: drag.offsetY,
-    offsetRatioX: drag.offsetRatioX,
-    offsetRatioY: drag.offsetRatioY
-  });
-  move?.catch?.(() => {});
   event.preventDefault();
+  if (firstMove && event.pointerType === 'mouse' && state.appInfo?.platform === 'win32') {
+    drag.native = true;
+    window.tokenMonitor.dragWindowsBubble(drag.offset).catch(() => false).then(handled => {
+      if (pendingBubbleDrop === drag) {
+        pendingBubbleDrop = null;
+        if (!handled) moveBubbleToCursor(drag);
+        return;
+      }
+      if (floatingBubbleDrag !== drag) return;
+      drag.native = false;
+      if (handled) {
+        finishFloatingBubbleDrag(drag.pointerId);
+        suppressHoverRevealUntilReentry = true;
+      } else {
+        moveBubbleToCursor(drag);
+      }
+    });
+    return;
+  }
+  moveBubbleToCursor(drag);
+}
+
+function moveBubbleToCursor(drag) {
+  const move = window.tokenMonitor.moveFloatingBubble?.(drag.offset);
+  move?.catch?.(() => {});
 }
 
 function handleFloatingBubblePointerUp(event) {
@@ -11413,13 +10153,14 @@ function handleFloatingBubblePointerUp(event) {
   if (!drag.moved) window.tokenMonitor.expandFloatingBubble?.();
   else {
     suppressHoverRevealUntilReentry = true;
-    const move = window.tokenMonitor.moveFloatingBubble?.({
-      offsetX: drag.offsetX,
-      offsetY: drag.offsetY,
-      offsetRatioX: drag.offsetRatioX,
-      offsetRatioY: drag.offsetRatioY
-    });
-    move?.catch?.(() => {});
+    if (drag.native) {
+      // The button may already be up when main checks it. Save the release
+      // point now, before the cursor can move away during the IPC round trip.
+      drag.offset = { ...drag.offset, dropX: event.screenX, dropY: event.screenY };
+      pendingBubbleDrop = drag;
+    } else {
+      moveBubbleToCursor(drag);
+    }
   }
   event.preventDefault();
 }
@@ -11644,7 +10385,25 @@ function renderHubStatus() {
   if (!els.hubStatusRow || !els.hubAddressList) return;
   const info = state.hubInfo;
   const port = Number(state.settings.hubHostPort || 17321);
-  if (!info) {
+  const httpsOrigin = String(state.settings.hubHostHttpsUrl || info?.httpsUrl || '');
+  const hasHttps = Boolean(httpsOrigin);
+  if (els.hubLegacyHostNote) els.hubLegacyHostNote.hidden = hasHttps;
+  if (els.hubHttpsSummary) {
+    els.hubHttpsSummary.textContent = t(hasHttps ? 'settings.sync.httpsProxyEnabled' : 'settings.sync.httpsProxyOptional');
+  }
+  if (els.hubHttpsSection) {
+    els.hubHttpsSection.dataset.active = String(hasHttps);
+    if ((els.hubHttpsSection.dataset.syncedHttps || '') !== httpsOrigin) {
+      els.hubHttpsSection.dataset.syncedHttps = httpsOrigin;
+      if (hasHttps && els.hubHttpsBody) {
+        els.hubHttpsBody.hidden = false;
+        els.hubHttpsToggle?.setAttribute('aria-expanded', 'true');
+      }
+    }
+  }
+  const awaitingHost = info?.listening && !info.error
+    && (state.settings.hubHostHttpsUrl || '') !== (info.httpsUrl || '');
+  if (!info || awaitingHost) {
     els.hubStatusRow.textContent = t('settings.sync.starting');
     els.hubStatusRow.className = 'hub-status';
     els.hubAddressList.replaceChildren();
@@ -11663,9 +10422,9 @@ function renderHubStatus() {
     els.hubAddressList.replaceChildren();
     return;
   }
-  els.hubStatusRow.textContent = t('settings.sync.listening', { port: info.listeningPort });
+  els.hubStatusRow.textContent = t(info.httpsUrl ? 'settings.sync.listeningLoopback' : 'settings.sync.listening', { port: info.listeningPort });
   els.hubStatusRow.className = 'hub-status ok';
-  renderHubAddresses(info.lanAddresses || [], info.listeningPort);
+  renderHubAddresses(info.lanAddresses || [], info.listeningPort, info.httpsUrl);
 }
 
 const SYNC_PANEL_AGE_REFRESH_MS = 30_000;
@@ -11971,15 +10730,14 @@ function renderHubBuildStatus() {
 }
 
 let hubAddressesExpanded = false;
-function hubAddressRow(addr, port) {
-  const url = `http://${addr.address}:${port}`;
+function hubAddressRow(url, interfaceName = '') {
   const row = document.createElement('div');
   row.className = 'hub-address-row';
   const code = document.createElement('code');
   code.textContent = url;
   const ifaceLabel = document.createElement('span');
   ifaceLabel.className = 'hub-address-iface';
-  ifaceLabel.textContent = addr.interface;
+  ifaceLabel.textContent = interfaceName;
   const copy = document.createElement('button');
   copy.type = 'button';
   copy.className = 'icon-button';
@@ -11990,8 +10748,15 @@ function hubAddressRow(addr, port) {
   return row;
 }
 
-function renderHubAddresses(addresses, port) {
+function renderHubAddresses(addresses, port, httpsUrl = '') {
   els.hubAddressList.replaceChildren();
+  if (httpsUrl) {
+    const header = document.createElement('div');
+    header.className = 'hub-address-header';
+    header.textContent = t('settings.sync.connectWith');
+    els.hubAddressList.append(header, hubAddressRow(httpsUrl));
+    return;
+  }
   if (addresses.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'hub-address-empty';
@@ -12006,14 +10771,15 @@ function renderHubAddresses(addresses, port) {
   const header = document.createElement('div');
   header.className = 'hub-address-header';
   header.textContent = t('settings.sync.connectWith');
-  els.hubAddressList.append(header, hubAddressRow(ordered[0], port));
+  const lanRow = (addr) => hubAddressRow(`http://${addr.address}:${port}`, addr.interface);
+  els.hubAddressList.append(header, lanRow(ordered[0]));
   const rest = ordered.slice(1);
   if (rest.length === 0) return;
   const extra = document.createElement('div');
   extra.className = 'hub-address-extra';
   extra.id = 'hubAddressExtra';
   extra.hidden = !hubAddressesExpanded;
-  extra.append(...rest.map(addr => hubAddressRow(addr, port)));
+  extra.append(...rest.map(lanRow));
   const more = document.createElement('button');
   more.type = 'button';
   more.className = 'hub-address-more';
@@ -12184,11 +10950,14 @@ function syncPeriodButtonName(button, period, { tooltip = false } = {}) {
 }
 
 function placePeriodChips(list, order) {
-  if (Array.from(list.children).every((chip, index) => chip.dataset.period === order[index])
-    && list.children.length === order.length) return;
-  const focused = document.activeElement;
-  list.append(...order.map(period => periodChips.get(period)));
-  if (list.contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll: true });
+  order.forEach((period, index) => {
+    const chip = periodChips.get(period);
+    const before = list.children[index] || null;
+    if (chip === before) return;
+    // Preserve focus while moving live chips so their tooltips don't reopen.
+    if (chip.isConnected) list.moveBefore(chip, before);
+    else list.insertBefore(chip, before);
+  });
 }
 
 async function savePeriodTabOrder(order, focusPeriod) {
@@ -12215,9 +10984,10 @@ const periodChips = new Map(fixedPeriodRangesApi.PERIOD_TAB_OPTIONS.map(period =
   chip.className = 'tab period-tab-chip';
   chip.dataset.period = period;
   chip.append(document.createElement('span'));
+  const dismissTooltip = () => chip.querySelector('.limit-detail-tooltip:popover-open')?.hidePopover();
   chip.addEventListener('pointerdown', event => {
     if (!periodOrderSaving && chip.parentElement === shownPeriodTabs) {
-      chip.querySelector('.limit-detail-tooltip:popover-open')?.hidePopover();
+      dismissTooltip();
       periodTabDrag.startRowDrag(event, period);
     }
   });
@@ -12229,7 +10999,7 @@ const periodChips = new Map(fixedPeriodRangesApi.PERIOD_TAB_OPTIONS.map(period =
     draggedPeriod = period;
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', period);
-    chip.querySelector('.limit-detail-tooltip:popover-open')?.hidePopover();
+    dismissTooltip();
     chip.classList.add('dragging');
   });
   chip.addEventListener('dragend', () => {
@@ -12240,6 +11010,7 @@ const periodChips = new Map(fixedPeriodRangesApi.PERIOD_TAB_OPTIONS.map(period =
   });
   chip.addEventListener('click', () => {
     if (periodOrderSaving || draggedPeriod || periodTabDrag.isDragging() || chip.getAttribute('aria-disabled') === 'true') return;
+    dismissTooltip();
     const order = shownPeriodOrder();
     const next = order.includes(period) ? order.filter(id => id !== period) : [...order, period];
     void savePeriodTabOrder(next, period);
@@ -12254,6 +11025,7 @@ const periodChips = new Map(fixedPeriodRangesApi.PERIOD_TAB_OPTIONS.map(period =
     const target = index + offset;
     if (target < 0 || target >= order.length) return;
     order.splice(target, 0, ...order.splice(index, 1));
+    dismissTooltip();
     void savePeriodTabOrder(order, period);
   });
   return [period, chip];
@@ -12392,7 +11164,8 @@ const HUB_DRAFT_FIELDS = [
   ['hubUrl', 'hubUrlInput'],
   ['secret', 'secretInput'],
   ['deviceId', 'deviceIdInput'],
-  ['hubHostPort', 'hubPortInput']
+  ['hubHostPort', 'hubPortInput'],
+  ['hubHostHttpsUrl', 'hubHttpsUrlInput']
 ];
 const hubDraftDirty = Object.fromEntries(HUB_DRAFT_FIELDS.map(([field]) => [field, false]));
 const hubDraftRevisions = Object.fromEntries(HUB_DRAFT_FIELDS.map(([field]) => [field, 0]));
@@ -12517,7 +11290,7 @@ function finishClientConnectionSave(submittedRevisions, editRevision) {
 }
 
 function hubDraftFieldIsActive(field) {
-  return field !== 'hubHostPort' || state.settings?.hubMode === 'host';
+  return !['hubHostPort', 'hubHostHttpsUrl'].includes(field) || state.settings?.hubMode === 'host';
 }
 
 function syncHubDraftDirty(field) {
@@ -12597,7 +11370,7 @@ function normalizeHubDraftValue(field, value, fallback) {
 function hubDraftValuesFromInputs() {
   const values = {};
   for (const [field, inputId] of HUB_DRAFT_FIELDS) {
-    if (field === 'hubHostPort' && state.settings?.hubMode !== 'host') continue;
+    if (!hubDraftFieldIsActive(field)) continue;
     // The client URL and secret only apply to (and are only visible in) client
     // mode; another mode's Save must not apply a pending client draft.
     if ((field === 'hubUrl' || field === 'secret') && state.settings?.hubMode !== 'client') continue;
@@ -12611,7 +11384,7 @@ function hubDraftValuesFromInputs() {
 function hubDraftValuesFromSettings() {
   const values = {};
   for (const [field] of HUB_DRAFT_FIELDS) {
-    if (field === 'hubHostPort' && state.settings?.hubMode !== 'host') continue;
+    if (!hubDraftFieldIsActive(field)) continue;
     // The client URL and secret only apply to (and are only visible in) client
     // mode; another mode's Save must not apply a pending client draft.
     if ((field === 'hubUrl' || field === 'secret') && state.settings?.hubMode !== 'client') continue;
@@ -13023,15 +11796,17 @@ function applyPreferenceOrder(kind, order) {
   if (!list) return;
   const attr = preferenceItemAttribute(kind);
   const rowsById = new Map(preferenceRows(kind).map((row) => [row.dataset[attr], row]));
-  // Grouped lists keep their ordered rows above the collapsed group.
-  const tail = list.querySelector(':scope > .settings-list-group-toggle, :scope > .settings-list-group');
+  // The first paint after drop must keep fixed controls below the sortable rows.
+  const tail = kind === 'homeModule'
+    ? document.getElementById('homeSettingsFooter')
+    : list.querySelector(':scope > .settings-list-group-toggle, :scope > .settings-list-group');
   for (const id of order || []) {
     const row = rowsById.get(id);
     if (!row) continue;
     list.insertBefore(row, tail);
     const companionId = kind === 'homeModule' ? HOME_MODULE_SUBGROUPS[id]?.[1] : '';
     const companion = companionId ? document.getElementById(companionId) : null;
-    if (companion) list.appendChild(companion);
+    if (companion) list.insertBefore(companion, tail);
   }
 }
 
@@ -13734,6 +12509,7 @@ function renderHomeSettingsList() {
   // Home is monochrome by default; this brings back each provider's colour.
   // The row is not a <label>, so a click on its reset button does not toggle it.
   const vendorColors = document.createElement('div');
+  vendorColors.id = 'homeSettingsFooter';
   vendorColors.className = 'checkbox-label settings-item';
   const vendorColorsText = document.createElement('span');
   vendorColorsText.className = 'settings-item-text';
@@ -14249,7 +13025,8 @@ function patchRenderedNode(current, next) {
     if (current.getAttribute(name) !== value) current.setAttribute(name, value);
   }
   if (current instanceof HTMLInputElement && current.type === 'checkbox'
-    && (current.id.startsWith('codexDots') || current.id.startsWith('toolTrackEnabled-qoder') || current.id === 'qoderSeparateDisplay')) {
+    && (current.id.startsWith('codexDots') || current.id === 'codexCloudInput'
+      || current.id.startsWith('toolTrackEnabled-qoder') || current.id === 'qoderSeparateDisplay')) {
     current.checked = next.checked;
   }
   const currentChildren = Array.from(current.childNodes);
@@ -14259,6 +13036,11 @@ function patchRenderedNode(current, next) {
     const nextChild = nextChildren[index];
     if (!currentChild) {
       current.append(nextChild);
+    } else if (currentChild.dataset?.codexSettingHelp
+      && currentChild.dataset.codexSettingHelp === nextChild.dataset?.codexSettingHelp
+      && currentChild.textContent === nextChild.textContent) {
+      // Keep focus and the open tooltip's measured position on health refresh.
+      continue;
     } else if (sameRenderedNode(currentChild, nextChild)) {
       patchRenderedNode(currentChild, nextChild);
     } else {
@@ -14381,7 +13163,7 @@ async function removeCustomScanPath(clientId, dir) {
 // Values are formatted here and nowhere else — the presentation helper returns
 // three semantic groups containing only raw numbers, timestamps and i18n keys.
 function codexDotsSettingState(key) {
-  let checked = key === 'codexDotsEnabled' ? state.settings?.[key] === true : state.settings?.[key] !== false;
+  let checked = key === 'codexDotsVisible' ? state.settings?.[key] !== false : state.settings?.[key] === true;
   let pending = false;
   for (const patch of pendingSettingsPatches) {
     if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
@@ -14407,6 +13189,44 @@ function qoderCollectionControls(group) {
     onVisibility: onClientVisibilityToggle, onPin: onClientPinnedToggle,
     formatTime: stamp => formatAgo(Math.max(0, Date.now() - (Date.parse(stamp) || Date.now())))
   });
+}
+
+function codexCollectionSetting(setting, inputId, labelKey) {
+  const row = document.createElement('div');
+  row.className = 'checkbox-label codex-dots-setting';
+  const heading = document.createElement('span');
+  heading.className = 'settings-help-heading';
+  const label = document.createElement('label');
+  label.htmlFor = inputId;
+  label.textContent = t(`settings.tools.${labelKey}`);
+  const info = limitWindowsView.limitDetailInfoNode([{ full: t(`settings.tools.${labelKey}Note`) }]);
+  info.setAttribute('data-codex-setting-help', inputId);
+  const tooltip = info.querySelector('[role="tooltip"]');
+  tooltip.id = `${inputId}Help`;
+  tooltip.classList.add('is-centered');
+  heading.append(label, info);
+
+  const input = document.createElement('input');
+  input.id = inputId;
+  input.type = 'checkbox';
+  input.setAttribute('aria-describedby', tooltip.id);
+  const { checked, pending } = codexDotsSettingState(setting);
+  input.checked = checked;
+  input.disabled = pending;
+  input.addEventListener('change', async () => {
+    if (codexDotsSettingState(setting).pending) return;
+    input.disabled = true;
+    try {
+      await saveSettings({ [setting]: input.checked });
+    } catch (_) {
+      input.checked = codexDotsSettingState(setting).checked;
+    } finally {
+      input.disabled = false;
+      refillOpenClientHealthPanel();
+    }
+  });
+  row.append(heading, input);
+  return row;
 }
 
 function clientHealthGroup(group, notes, clientId) {
@@ -14486,61 +13306,13 @@ function clientHealthGroup(group, notes, clientId) {
     if (clientId === 'qoder') body.append(qoderCollectionControls(group));
     else body.append(summary);
     if (clientId === 'codex') {
-      const row = document.createElement('label');
-      row.className = 'checkbox-label codex-dots-setting';
-      const label = document.createElement('span');
-      label.textContent = t('settings.tools.codexDots');
-      const input = document.createElement('input');
-      input.id = 'codexDotsInput';
-      input.type = 'checkbox';
-      const collectionState = codexDotsSettingState('codexDotsEnabled');
-      input.checked = collectionState.checked;
-      input.disabled = collectionState.pending;
-      input.setAttribute('aria-describedby', 'codexDotsNote');
-      input.addEventListener('change', async () => {
-        if (codexDotsSettingState('codexDotsEnabled').pending) return;
-        input.disabled = true;
-        try {
-          await saveSettings({ codexDotsEnabled: input.checked });
-        } catch (_) {
-          input.checked = state.settings?.codexDotsEnabled === true;
-        } finally {
-          input.disabled = false;
-          refillOpenClientHealthPanel();
-        }
-      });
-      const note = document.createElement('div');
-      note.id = 'codexDotsNote';
-      note.className = 'tool-health-group-meta';
-      note.textContent = t('settings.tools.codexDotsNote');
-      row.append(label, input);
-      const visibility = document.createElement('label');
-      visibility.className = 'checkbox-label codex-dots-setting';
-      const visibilityLabel = document.createElement('span');
-      visibilityLabel.textContent = t('settings.tools.codexDotsVisible');
-      const visibilityInput = document.createElement('input');
-      visibilityInput.id = 'codexDotsVisibleInput';
-      visibilityInput.type = 'checkbox';
-      const visibilityState = codexDotsSettingState('codexDotsVisible');
-      visibilityInput.checked = visibilityState.checked;
-      visibilityInput.disabled = visibilityState.pending;
-      visibilityInput.setAttribute('aria-describedby', 'codexDotsNote');
-      visibilityInput.addEventListener('change', async () => {
-        if (codexDotsSettingState('codexDotsVisible').pending) return;
-        visibilityInput.disabled = true;
-        try {
-          await saveSettings({ codexDotsVisible: visibilityInput.checked });
-        } catch (_) {
-          visibilityInput.checked = state.settings?.codexDotsVisible !== false;
-        } finally {
-          visibilityInput.disabled = false;
-          refillOpenClientHealthPanel();
-        }
-      });
-      visibility.append(visibilityLabel, visibilityInput);
       const dots = document.createElement('div');
       dots.className = 'codex-dots-settings';
-      dots.append(row, visibility, note);
+      dots.append(
+        codexCollectionSetting('codexDotsEnabled', 'codexDotsInput', 'codexDots'),
+        codexCollectionSetting('codexCloudEnabled', 'codexCloudInput', 'codexCloud'),
+        codexCollectionSetting('codexDotsVisible', 'codexDotsVisibleInput', 'codexDotsVisible')
+      );
       body.append(dots);
     }
     const stamps = [
@@ -14918,7 +13690,7 @@ function settingsListIcon(id, label, iconSet, extraClass = '') {
   icon.setAttribute('aria-hidden', 'true');
   const pluginModule = iconSet.has(id) ? null : pluginLimitMetadata(id);
   if (iconSet.has(id)) {
-    icon.className = `settings-list-icon ink-icon row-icon-${id}${extraClass ? ` ${extraClass}` : ''}`;
+    icon.className = `settings-list-icon row-icon-${id}${extraClass ? ` ${extraClass}` : ''}`;
   } else if (pluginModule?.presentation?.icon || pluginModule?.identityIcon) {
     icon.className = 'settings-list-icon settings-list-plugin-icon';
     const mark = window.TokenMonitorPluginViews.navigationIcon(document, pluginModule, 14);
@@ -15007,10 +13779,7 @@ function restoreSettingsListFocus(focusedId) {
     || (focusedId.endsWith('-trigger') ? document.getElementById(focusedId.slice(0, -'-trigger'.length)) : null);
   const group = target?.closest('.settings-list-group');
   const toggle = group?.inert ? document.getElementById(`${group.id}Toggle`) : null;
-  const control = target?.hidden && target.matches('.settings-reset-button')
-    ? settingResetControl(target.closest('.settings-item'))
-    : target;
-  (toggle || control)?.focus({ preventScroll: true });
+  (toggle || target)?.focus({ preventScroll: true });
   // The toggle can sit below the fold of a long list. Reveal it after the
   // repaint's scroll preservation, by id since a later repaint may replace it,
   // and as an interaction so a pending restore does not scroll it away again.
@@ -15105,6 +13874,7 @@ function toolPreferenceRenderSignature(untrackedTags) {
       state.settings?.compactTokenUnits || '',
       state.settings?.codexDotsEnabled === true,
       state.settings?.codexDotsVisible !== false,
+      state.settings?.codexCloudEnabled === true,
       JSON.stringify(state.settings?.customScanPaths || {})
     ],
     query: toolPreferenceQuery(),
@@ -15711,6 +14481,9 @@ function renderLimitProviderCheckboxesNow() {
     if (usageItems.length) optionsInner?.append(limitProviderUsageItemsList(id, usageItems, reusableSettingInputs));
     const settingsList = settings ? limitProviderSettingsList(id, settings, reusableSettingInputs) : null;
     if (settingsList) optionsInner.append(settingsList);
+    // An account owner's own switch sits with the provider's other settings, not
+    // inside its account list. Its listeners live on the node, so it is moved.
+    moveLimitProviderLiveNode(optionsInner, document.querySelector(`[data-live-provider-settings="${id}"]`));
     if (pluginModule) {
       const authorSettings = pluginLimitSettings?.node(pluginModule);
       if (authorSettings?.isConnected) moveLimitProviderLiveNode(optionsInner, authorSettings);
@@ -16202,8 +14975,7 @@ function limitProviderSettingsList(providerId, settings, reusableInputs = null) 
     // not part of the title cell, so the switch stays on the title's line and
     // the note wraps full-width underneath instead of squeezing it onto its own
     // row.
-    const canReset = setting.key === 'workbuddyQuotaTotalEnabled';
-    const item = document.createElement(canReset ? 'div' : 'label');
+    const item = document.createElement('label');
     item.className = 'checkbox-label settings-item';
     const copy = document.createElement('span');
     copy.className = 'settings-item-text';
@@ -16236,14 +15008,6 @@ function limitProviderSettingsList(providerId, settings, reusableInputs = null) 
     desc.className = 'settings-note settings-item-desc';
     desc.textContent = t(setting.descKey);
     item.append(copy, input, desc);
-    if (canReset) {
-      desc.id = 'workbuddyQuotaTotalNote';
-      input.setAttribute('aria-describedby', desc.id);
-      input.setAttribute('aria-label', title.textContent);
-      addRenderedSettingReset(item, copy, title, setting.key);
-      const reset = copy.querySelector('.settings-reset-button');
-      if (reset) reset.id = 'resetWorkbuddyQuotaTotalButton';
-    }
     list.append(item);
   }
   return list;
@@ -17190,6 +15954,9 @@ async function init() {
 // An open session follows a period change when the new period lists sessions,
 // re-reading its detail for the new period (and range); otherwise it closes.
 function followOpenSessionToPeriod() {
+  // The first TOTAL pull supplies the destination group and transcript cost.
+  // Keep the existing selection until that pull lands, unless the user leaves.
+  if (state.period === 'allTime' && state.stats?.snapshot && !allTimeSessions.loaded()) return;
   if (state.openSession && fixedPeriodRangesApi.supportsBreakdown(state.period, 'session', {
     native: Boolean(currentNativeRangeSnapshot())
   })) {
@@ -17353,13 +16120,10 @@ els.pinButton.addEventListener('click', (event) => {
 });
 initFooterActionDisclosure();
 els.settingsButton.addEventListener('click', (event) => {
-  if (state.viewSwitcherOpen) setViewSwitcherOpen(false);
   els.settingsPanel.classList.toggle('hidden');
   const settingsOpen = isSettingsPanelOpen();
-  // Settings is an overlay over a surface that keeps rendering behind it, so
-  // closing it needs no catch-up repaint. Only the panel's own DOM has to be
-  // caught up when it opens, because its renderers idle while it is closed.
   if (settingsOpen) {
+    if (state.viewSwitcherOpen) setViewSwitcherOpen(false);
     hideHomeTrendTooltip();
     resetMainViewSettings();
     syncSettingsForm();
@@ -17375,6 +16139,15 @@ els.settingsButton.addEventListener('click', (event) => {
   els.shell.classList.toggle('settings-open', settingsOpen);
   syncPluginLimitsDemand();
   if (!settingsOpen && event.detail > 0) els.settingsButton.blur();
+  if (!settingsOpen && mainPluginContentRestoreBreakdown !== null) {
+    // Recompose against the latest native DOM without rebuilding the page or
+    // changing the navigation popover. A close with no redraw keeps its mounts.
+    const renderedBreakdown = mainPluginContentRestoreBreakdown;
+    mainPluginContentRestoreBreakdown = null;
+    // A Settings change can pick a new breakdown before its first native render.
+    if (renderedBreakdown === state.breakdown) renderMainPluginContent();
+    renderNavigationPluginContent();
+  }
   els.shell.style.transform = 'translateZ(0)';
   requestAnimationFrame(() => { els.shell.style.transform = ''; });
   ensureServiceStatusTicker();
@@ -17561,6 +16334,13 @@ els.currencyRateOverrideInput?.addEventListener('change', async () => {
   await saveSettings({ currencyRates: next });
 });
 
+els.hubHttpsToggle?.addEventListener('click', () => {
+  if (!els.hubHttpsBody) return;
+  const nextOpen = els.hubHttpsBody.hidden;
+  els.hubHttpsBody.hidden = !nextOpen;
+  els.hubHttpsToggle.setAttribute('aria-expanded', String(nextOpen));
+});
+
 els.hubSecretCopyButton?.addEventListener('click', () => {
   copyToClipboard(els.hubSecretInput.value, els.hubSecretCopyButton);
 });
@@ -17609,30 +16389,19 @@ els.subscriptionAddToggle?.addEventListener('click', () => {
   }
   closeSubscriptionEditor();
 });
-els.subscriptionOrphanAdopt?.addEventListener('click', async () => {
+async function decideOrphanedSubscriptions(action) {
+  if (state.subscriptionOrphanHub == null) return;
   try {
-    applySubscriptionSettings(await window.tokenMonitor.adoptOrphanedSubscriptions());
-    state.subscriptionSyncError = '';
-  } catch (error) {
-    // The records stay set aside on failure — they are only cleared once the
-    // shared list has actually accepted them.
-    state.subscriptionSyncError = subscriptionWriteErrorKey(error);
-    try { applySubscriptionSettings(await window.tokenMonitor.getSettings()); } catch (_) {}
-  }
-  renderSubscriptionSettings();
-});
-els.subscriptionOrphanDiscard?.addEventListener('click', async () => {
-  try {
-    applySubscriptionSettings(await window.tokenMonitor.discardOrphanedSubscriptions());
-    // A discard that worked resolves whatever the failed adopt was complaining
-    // about; leaving the message up would describe a state that is over.
+    applySubscriptionSettings(await action(state.subscriptionOrphanHub));
     state.subscriptionSyncError = '';
   } catch (error) {
     state.subscriptionSyncError = subscriptionWriteErrorKey(error);
     try { applySubscriptionSettings(await window.tokenMonitor.getSettings()); } catch (_) {}
   }
   renderSubscriptionSettings();
-});
+}
+els.subscriptionOrphanAdopt?.addEventListener('click', () => decideOrphanedSubscriptions(window.tokenMonitor.adoptOrphanedSubscriptions));
+els.subscriptionOrphanDiscard?.addEventListener('click', () => decideOrphanedSubscriptions(window.tokenMonitor.discardOrphanedSubscriptions));
 els.subscriptionScopeTabs?.addEventListener('click', (event) => {
   const tab = event.target.closest('.tab[data-scope]');
   if (!tab || tab.dataset.scope === state.subscriptionsHeroScope) return;
@@ -17730,14 +16499,9 @@ els.deviceIconInput?.addEventListener('change', async event => {
 });
 els.collectionCadenceInput?.addEventListener('change', async () => {
   const value = els.collectionCadenceInput.value;
-  await saveSettings({
-    collectionMode: value === 'live' ? 'live' : value === 'smart' ? 'smart' : 'interval',
-    collectionIntervalMs: value === 'smart'
-      ? 600000
-      : value === 'live'
-        ? Number(state.settings.collectionIntervalMs || 300000)
-        : Number(value)
-  });
+  await saveSettings(value === 'live' || value === 'smart'
+    ? { collectionMode: value }
+    : { collectionMode: 'interval', collectionIntervalMs: Number(value) });
 });
 els.trendCollectionInput?.addEventListener('change', async () => {
   const enabled = els.trendCollectionInput.checked;
@@ -17761,7 +16525,7 @@ document.getElementById('fullUsageScanButton')?.addEventListener('click', async 
   status.textContent = '';
   try {
     const result = await window.tokenMonitor.scanFullUsage();
-    translate(status, `settings.fullScan.${result}`);
+    if (result !== 'done') translate(status, `settings.fullScan.${result}`);
   } catch (error) {
     console.log(`[refresh] full scan failed: ${error.message}`);
     translate(status, 'settings.fullScan.failed');
@@ -17779,9 +16543,7 @@ els.clearSessionUsageArchiveButton?.addEventListener('click', async () => {
   try {
     const result = await window.tokenMonitor.clearSessionUsageArchive();
     if (!result?.ok) {
-      window.alert(t(result?.error === 'agentActive'
-        ? 'settings.collection.sessionArchiveAgentActive'
-        : 'settings.collection.sessionArchiveFailed'));
+      window.alert(t('settings.collection.sessionArchiveFailed'));
       return;
     }
     archivedSessionCountCleared();
@@ -17945,6 +16707,7 @@ for (const input of els.reduceMotionInputs || []) {
   input.addEventListener('change', async () => {
     if (!input.checked) return;
     state.settings.reduceMotion = applyReduceMotionPreference(input.value);
+    if (els.liveTokenRateCard.matches(':popover-open')) renderLiveTokenRate();
     pluginViewHost?.refreshMotion();
     await saveAppearanceFromControls();
   });
@@ -17956,47 +16719,10 @@ els.sessionSortToggle.addEventListener('click', () => {
   els.breakdown.scrollTop = 0;
   render();
 });
-els.sessionSearchToggle?.addEventListener('click', () => {
-  const open = !state.sessionSearchOpen;
-  setSessionSearchOpen(open, { focus: open });
-  render({ fromSearch: true });
-});
-let sessionSearchComposing = false;
-els.sessionSearchInput?.addEventListener('compositionstart', () => {
-  sessionSearchComposing = true;
-});
-els.sessionSearchInput?.addEventListener('compositionend', () => {
-  sessionSearchComposing = false;
-  if (state.sessionSearchOpen) updateSessionSearchQuery(els.sessionSearchInput.value);
-});
-els.sessionSearchInput?.addEventListener('input', (event) => {
-  if (!state.sessionSearchOpen || sessionSearchComposing || event.isComposing) return;
-  updateSessionSearchQuery(els.sessionSearchInput.value);
-});
-els.sessionSearchInput?.addEventListener('search', () => {
-  if (state.sessionSearchOpen && !sessionSearchComposing) updateSessionSearchQuery(els.sessionSearchInput.value);
-});
-els.sessionSearchClear?.addEventListener('click', () => {
-  updateSessionSearchQuery('');
-  els.sessionSearchInput?.focus({ preventScroll: true });
-});
-els.sessionSearchInput?.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || event.isComposing) return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (sessionSearchQuery()) {
-    updateSessionSearchQuery('');
-    els.sessionSearchInput?.focus({ preventScroll: true });
-    return;
-  }
-  setSessionSearchOpen(false);
-  render({ fromSearch: true });
-  els.sessionSearchToggle?.focus({ preventScroll: true });
-});
-els.sessionToolFilterItems.addEventListener('scroll', updateSessionToolScrollButtons, { passive: true });
-els.sessionToolPrevious.addEventListener('click', () => scrollSessionTools(-1));
-els.sessionToolNext.addEventListener('click', () => scrollSessionTools(1));
-new ResizeObserver(updateSessionToolScrollButtons).observe(els.sessionToolFilterItems);
+els.sessionToolFilterItems.addEventListener('scroll', sessionToolFilter.updateScrollButtons, { passive: true });
+els.sessionToolPrevious.addEventListener('click', () => sessionToolFilter.scroll(-1, prefersReducedMotion()));
+els.sessionToolNext.addEventListener('click', () => sessionToolFilter.scroll(1, prefersReducedMotion()));
+new ResizeObserver(sessionToolFilter.updateScrollButtons).observe(els.sessionToolFilterItems);
 
 els.toolIconsInput.addEventListener('change', async () => {
   state.settings.showToolIcons = els.toolIconsInput.checked;
@@ -18405,6 +17131,9 @@ els.showTrayProviderBadgeInput.addEventListener('change', () => {
 els.windowToggleShortcutValue?.addEventListener('click', startWindowShortcutRecording);
 els.windowToggleShortcutClearButton?.addEventListener('click', () => setWindowToggleShortcut('').catch(() => {}));
 els.startAtLoginInput?.addEventListener('change', () => saveSettings({ startAtLogin: els.startAtLoginInput.checked }));
+els.replayOnboardingButton?.addEventListener('click', () => {
+  void window.tokenMonitor.replayOnboarding?.();
+});
 els.automaticAppUpdatesInput?.addEventListener('change', () => saveSettings({ automaticAppUpdates: els.automaticAppUpdatesInput.checked }));
 els.proxyUrlInput?.addEventListener('input', () => markNetworkProxyDraft('proxyUrl'));
 els.proxyUrlInput?.addEventListener('change', () => saveNetworkProxySetting('proxyUrl'));
@@ -18621,6 +17350,7 @@ window.tokenMonitor.codex.onActiveAccount?.((account) => {
 reducedMotionMedia?.addEventListener?.('change', () => {
   if (motionPreferenceApi.normalize(state.settings?.reduceMotion) !== 'system') return;
   applyReduceMotionPreference('system');
+  if (els.liveTokenRateCard.matches(':popover-open')) renderLiveTokenRate();
 });
 
 // The main process sends tray navigation as soon as did-finish-load fires,
@@ -18686,6 +17416,26 @@ function renderConnectionStatus(surface = visibleStatsSurface()) {
   if (isSettingsSurfaceVisible()) renderSyncPanel();
 }
 
+const recapPicture = (id) => window.TokenMonitorRecapInvite.createPicture(document.getElementById(id), {
+  // The recap colours particles by tool, so the invitation uses the busiest ones.
+  getColors: () => Object.entries(state.stats?.periods?.allTime?.clients || {})
+    .sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id]) => clientColors[id]).filter(Boolean),
+  reduceMotion: prefersReducedMotion
+});
+const recapInvite = window.TokenMonitorRecapInvite.create({
+  dialog: document.getElementById('recapInvite'),
+  dialogPicture: recapPicture('recapInvitePicture'),
+  play: document.getElementById('recapInvitePlay'),
+  later: document.getElementById('recapInviteLater'),
+  card: els.recapCard,
+  cardPicture: recapPicture('recapCardPicture'),
+  cardPlay: document.getElementById('recapCardPlay'),
+  cardDismiss: document.getElementById('recapCardDismiss'),
+  api: window.tokenMonitor.recap,
+  isClear: () => Boolean(state.stats) && visibleStatsSurface() === 'main' && !isSettingsPanelOpen() && !document.querySelector(':modal, :popover-open'),
+  historySource: () => JSON.stringify([state.settings?.hubMode, state.settings?.hubUrl, state.settings?.historyEnabled])
+});
+
 function renderStatsUpdate() {
   const surface = visibleStatsSurface();
   renderConnectionStatus(surface);
@@ -18714,13 +17464,15 @@ function renderStatsUpdate() {
 
 const statsRenderScheduler = statsRenderSchedulerApi.createStatsRenderScheduler({
   isHidden: isRendererWindowHidden,
-  render: renderStatsUpdate
+  render: () => {
+    renderStatsUpdate();
+    void recapInvite.consider();
+  }
 });
-// Pulled once up front, then only while TOTAL sessions/projects show it.
+// Only TOTAL sessions and projects need the full history.
 // Settings' archived count is counted in main (requestArchivedSessionCount), and
 // bot identity arrives in a compact snapshot projection; neither needs the list.
 function allTimeSessionsNeeded() {
-  if (!allTimeSessions.loaded()) return true;
   return state.period === 'allTime' && (state.breakdown === 'session' || state.breakdown === 'project');
 }
 const allTimeSessions = allTimeSessionsApi.createAllTimeSessionsLoader({
@@ -18732,8 +17484,12 @@ const allTimeSessions = allTimeSessionsApi.createAllTimeSessionsLoader({
   projectionKey: () => state.settings?.sessionTitlesEnabled !== false,
   onLoaded: () => {
     if (state.stats) replaceDerivedStats(sessionStatsForDisplay(allTimeSessions.attach(state.stats)));
+    if (state.breakdown === 'session' && state.period === 'allTime' && state.openSession && state.openSession.period !== state.period) {
+      followOpenSessionToPeriod();
+    }
     statsRenderScheduler.request();
   },
+  onUnavailable: () => statsRenderScheduler.request(),
   onError: (error) => console.log(`[stats] all-time sessions failed: ${error?.message || error}`)
 });
 function handleWindowVisibilityChange() {
@@ -18853,7 +17609,7 @@ window.tokenMonitor.onStatsPush?.((payload) => {
       statsRenderScheduler.request();
       void warmFixedPeriodHistory({ renderOnComplete: false });
     }
-    maybeUpdateBarsIcon();
+    maybeUpdateBarsIcon({ coalesceLiveRate: true });
   }
   restartTimer();
 });
@@ -19354,6 +18110,13 @@ function drawCustomTrayProviderImage(ctx, img, provider, x, y, size, options = {
   }
 }
 
+function customTrayItemProvider(item) {
+  if (item.type === 'icon') return item.provider || 'app';
+  if ((item.type !== 'bars' && item.type !== 'stack') || item.icon === 'none') return null;
+  if (item.icon === 'app') return 'app';
+  return trayLayoutApi.preferredRowProvider(item.rows.slice(0, 2), item.icon === 'second' ? 1 : 0);
+}
+
 function renderCustomTrayItemCanvas(item, height = 44, colors = {}, options = {}) {
   const trackColor = colors.track || 'rgba(0, 0, 0, 0.32)';
   const fillColor = colors.fill || 'rgba(0, 0, 0, 1)';
@@ -19393,7 +18156,7 @@ function renderCustomTrayItemCanvas(item, height = 44, colors = {}, options = {}
     canvas.width = h;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
-    const provider = item.provider || 'app';
+    const provider = customTrayItemProvider(item);
     const providerImage = trayProviderImages[provider];
     if (providerImage) {
       drawCustomTrayProviderImage(
@@ -19434,10 +18197,7 @@ function renderCustomTrayItemCanvas(item, height = 44, colors = {}, options = {}
       ctx.restore();
     };
     if (showIcon) {
-      const preferredIndex = item.icon === 'second' ? 1 : 0;
-      const provider = item.icon === 'app'
-        ? 'app'
-        : trayLayoutApi.preferredRowProvider(rows, preferredIndex);
+      const provider = customTrayItemProvider(item);
       const providerImage = trayProviderImages[provider];
       if (providerImage) {
         drawCustomTrayProviderImage(
@@ -19465,10 +18225,7 @@ function renderCustomTrayItemCanvas(item, height = 44, colors = {}, options = {}
   if (item.type === 'stack') {
     const rows = item.rows.slice(0, 2);
     const showIcon = item.icon !== 'none';
-    const preferredIndex = item.icon === 'second' ? 1 : 0;
-    const provider = item.icon === 'app'
-      ? 'app'
-      : trayLayoutApi.preferredRowProvider(rows, preferredIndex);
+    const provider = customTrayItemProvider(item);
     const iconSize = h;
     const iconGap = window.TokenMonitorTrayTypography.iconGap(h);
     const fontSize = Math.max(8, Math.round(h * 0.43));
@@ -19576,6 +18333,7 @@ function renderCustomTrayLayout(stats, layout, height = 44, colors = {}, options
       ? { ...item, text: accountIdentityApi.maskEmailAddress(item.text) }
       : item
   ));
+  if (options.skipCustomFrame?.(items, options.showProviderBadge === true)) return undefined;
   const segments = items.map((item) => renderCustomTrayItemCanvas(item, height, colors, options));
   if (!segments.length) return null;
   const gap = Math.max(1, Math.round(height * 0.03));
@@ -19636,6 +18394,30 @@ function trayDataUrlForMode(mode, size = 44, colors, options = {}) {
   return barsDataUrlForMode(mode, size, colors, options);
 }
 
+function customTrayFrame(mode, items, colors, showProviderBadge) {
+  // Plugin canvas pixels can change without a change to the resolved layout.
+  if (items.some(item => item.type === 'plugin')) return null;
+  const images = [];
+  const parts = items.map((item) => {
+    const provider = customTrayItemProvider(item);
+    if (provider) images.push(trayProviderImages[provider]);
+    if (item.type === 'icon') return ['icon', provider];
+    if (item.type === 'spacer') return ['spacer', item.variant, item.size];
+    if (item.type === 'bars') return ['bars', provider, item.rows.slice(0, 2).map(row => row.percent)];
+    if (item.type === 'stack') {
+      return ['stack', provider, item.fontStyle, item.alignment,
+        item.rows.slice(0, 2).map(row => [row.text, row.available])];
+    }
+    return ['text', item.fontStyle, item.text, item.available];
+  });
+  return { key: JSON.stringify([mode, colors, showProviderBadge, parts]), images };
+}
+
+const TRAY_LIVE_RATE_REPAINT_MS = 1000;
+let trayLiveRateRepaintTimer = null;
+let lastTrayLiveRatePaintAt = -Infinity;
+let lastCustomTrayFrame = null;
+
 async function maybeUpdateBarsIcon(options = {}) {
   if (options.refreshComposers !== false && isSettingsSurfaceVisible()) {
     refreshTrayComposers(options);
@@ -19646,14 +18428,44 @@ async function maybeUpdateBarsIcon(options = {}) {
     syncCustomTrayClockTimer();
   }
   const mode = state.settings?.trayContent;
-  if (!window.TokenMonitorTrayText.isGeneratedTrayIconMode(mode)) return;
-  if (!window.tokenMonitor.setTrayIcons) return;
+  const generated = window.TokenMonitorTrayText.isGeneratedTrayIconMode(mode) && window.tokenMonitor.setTrayIcons;
+  const mac = state.appInfo?.platform === 'darwin';
+  if (generated && mac && options.coalesceLiveRate && (mode === 'liveTokenRate'
+    || (mode === 'custom' && trayLayoutApi.liveTokenRateItems(state.settings.trayCustomLayout).length))) {
+    const now = performance.now();
+    const wait = TRAY_LIVE_RATE_REPAINT_MS - (now - lastTrayLiveRatePaintAt);
+    if (wait > 0) {
+      trayLiveRateRepaintTimer ??= setTimeout(() => {
+        trayLiveRateRepaintTimer = null;
+        void maybeUpdateBarsIcon({ refreshComposers: false, coalesceLiveRate: true });
+      }, wait);
+      return;
+    }
+    lastTrayLiveRatePaintAt = now;
+  }
+  if (trayLiveRateRepaintTimer !== null) {
+    clearTimeout(trayLiveRateRepaintTimer);
+    trayLiveRateRepaintTimer = null;
+  }
+  if (!generated) return;
   // Ink follows the surface the shell will draw this on, not the app's own theme
   // (see trayGeneratedIconColors) — on a dark taskbar the historical black made
   // the icon invisible.
   const colors = window.TokenMonitorTrayText.trayGeneratedIconColors(state.appInfo?.platform, state.systemDarkUi);
-  const dataUrl = trayDataUrlForMode(mode, 44, colors, { trayInk: true });
-  try { await window.tokenMonitor.setTrayIcons({ [mode]: dataUrl || null }); } catch (_) {}
+  let frame = null;
+  const skipCustomFrame = mac ? (items, showProviderBadge) => {
+    frame = customTrayFrame(mode, items, colors, showProviderBadge);
+    return Boolean(frame && frame.key === lastCustomTrayFrame?.key
+      && frame.images.every((image, index) => image === lastCustomTrayFrame.images[index]));
+  } : undefined;
+  const dataUrl = trayDataUrlForMode(mode, 44, colors, { trayInk: true, skipCustomFrame });
+  if (dataUrl === undefined) return;
+  lastCustomTrayFrame = frame;
+  try {
+    await window.tokenMonitor.setTrayIcons({ [mode]: dataUrl || null });
+  } catch (_) {
+    if (lastCustomTrayFrame === frame) lastCustomTrayFrame = null;
+  }
 }
 
 function trayComposerProviderIcon(provider) {
@@ -20123,7 +18935,7 @@ async function deliverTrayProviderIcons(showBadge = state.settings?.showTrayProv
   // Drop absent built-in bitmaps so main can use its fallback until a fresh
   // mark arrives, even if it changes providers while the renderer is hidden.
   const cleared = Object.fromEntries([...trayIconProviderIds].map((id) => [id, null]));
-  await window.tokenMonitor.setTrayIcons({ ...cleared, ...icons });
+  await window.tokenMonitor.setTrayIcons({ ...cleared, ...icons }, !showBadge);
   if (!trayProviderIconDeliveryGuard.isCurrent(deliveryId)) return;
   trayProviderIconsRequested.clear();
   for (const id of [...Object.keys(icons), ...failed]) trayProviderIconsRequested.add(id);

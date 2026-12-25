@@ -5,6 +5,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { desktopSettings } = require('../fixtures/desktopSettings');
 const vm = require('node:vm');
 
 const electronDir = path.join(__dirname, '../../src/electron');
@@ -55,6 +56,7 @@ function startupWindow(options = {}, settings = {}) {
   let fallback;
   const context = vm.createContext({
     ipcMain, settings, target, options, path, __dirname: electronDir, console,
+    previewZoomFactor: null,
     setTimeout: (callback) => { fallback = callback; return 1; },
     clearTimeout: () => { fallback = null; },
     applyZoomFactor: () => {},
@@ -128,7 +130,7 @@ test('appearance readiness precedes plugin, sync, updater and stats waits', () =
 
 test('static shell agrees with the icon-only title default', () => {
   const html = fs.readFileSync(path.join(electronDir, 'renderer/index.html'), 'utf8');
-  assert.match(main, /titleIconOnly: true/);
+  assert.equal(desktopSettings().titleIconOnly, true);
   assert.match(html, /<main class="shell title-icon-only"/);
 });
 
@@ -302,9 +304,9 @@ test('settings changed while hidden update appearance before the next native sho
 
 test('the native window starts with saved zoom before any page-load event', () => {
   const create = main.slice(main.indexOf('function createWindow('), main.indexOf('function handleZoomShortcut('));
-  const options = create.slice(create.indexOf('const windowOptions ='), create.indexOf('\n  const win ='));
+  const options = create.slice(create.indexOf('const windowsTrayPopover ='), create.indexOf('\n  const win ='));
   const context = vm.createContext({
-    bounds: { width: 400, height: 820 }, collapsedFloatingBubble: false,
+    boundsOverride: { width: 400, height: 820 }, collapsedFloatingBubble: false,
     WINDOW_LIMITS: {}, settings: { zoomFactor: 1.4 }, process: { platform: 'win32' },
     appWindowIcon: () => ({}), skipTaskbarForSettings: () => false,
     floatingBubbleWindowChrome: () => ({}), clampZoom: value => value,
