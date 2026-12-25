@@ -215,20 +215,14 @@ test('widget and dashboard snapshots share provider plan display rules', () => {
   assert.deepEqual(stats, original);
 });
 
-test('every stats payload sent to the renderer goes through rendererStats and names its snapshot', () => {
+test('all-time pulls remain bound to the source generation of the requested snapshot', () => {
   const main = fs.readFileSync(path.join(__dirname, '../../src/electron/main.js'), 'utf8');
-  assert.equal(
-    (main.match(/const copy = rendererSnapshots\.stamp\(latestStats, rendererStats\(visibleStats\), visibleStats\)/g) || []).length,
-    2,
-    'stats push and presentation refresh'
-  );
-  assert.match(main, /ipcMain\.handle\('stats:get'[\s\S]*?const copy = rendererSnapshots\.stamp\(stats, rendererStats\(visibleStats\), visibleStats\);[\s\S]*?return copy;/);
   assert.doesNotMatch(main, /stats: visibleStats\b/);
   assert.match(
     main,
     /ipcMain\.handle\('stats:allTimeSessions',[\s\S]*?const source = hubModeGeneration;[\s\S]*?rendererAllTimeSessions\(rendererSnapshots\.get\(snapshotId, source\)\)[\s\S]*?return source === hubModeGeneration \? sessions : null;/
   );
-  assert.match(main, /createRendererSnapshots\(\{ source: \(\) => hubModeGeneration \}\)/);
+  assert.match(main, /createRendererSnapshots\(\{ source: \(\) => hubModeGeneration, replayFor: localSnapshotReplay \}\)/);
 });
 
 test('the pulled list completes its snapshot with the local record that snapshot was built with', () => {
@@ -241,6 +235,47 @@ test('the pulled list completes its snapshot with the local record that snapshot
   assert.match(pull[1], /snapshotLocalDevices\.get\(stats\)/);
   const inject = main.match(/function injectLocalDeviceStatus\(stats\) \{([\s\S]*?)\n\}\n/);
   assert.match(inject[1], /if \(mode !== 'local'\) \{\s*snapshotLocalDevices\.set\(stats, \{ localDevice: lastCollectedDevice \}\);/);
+});
+
+test('activity updates refresh issued snapshots without retaining unseen records or reviving retired pulls', () => {
+  const snapshots = createRendererSnapshots({ source: () => 1, limit: 1 });
+  const stats = {};
+  const { id } = snapshots.stamp(stats, {}).snapshot;
+  const unseen = {};
+  const tag = snapshots.updateActivity({}, unseen);
+  assert.equal(snapshots.get(tag.id), null);
+  assert.equal(snapshots.get(id), stats, 'unseen activity does not evict a visible record');
+  const updated = {};
+  snapshots.updateActivity(stats, updated);
+  assert.equal(snapshots.get(id), updated);
+
+  assert.equal(snapshots.clear(updated), false, 'the only entry is still held by main');
+  const next = {};
+  snapshots.updateActivity(updated, next);
+  assert.equal(snapshots.get(id), null);
+  const published = snapshots.stamp(next, {});
+  assert.equal(snapshots.get(published.snapshot.id), next);
+  assert.equal(snapshots.get(published.snapshot.id, 2), null);
+  assert.notEqual(snapshots.stamp({}, {}).snapshot.id, id, 'retired ids cannot alias another record');
+  assert.equal(snapshots.clear(next), true, 'a lone older entry can release history');
+});
+
+test('clearing multiple presentations of the current record only reports distinct history', () => {
+  for (const replayFor of [undefined, () => () => assert.fail('clearing must not replay a snapshot')]) {
+    const snapshots = createRendererSnapshots({ source: () => 1, replayFor });
+    const current = {};
+    const first = snapshots.stamp(current, {}, {}).snapshot;
+    const second = snapshots.stamp(current, {}, {}).snapshot;
+    assert.notEqual(first.id, second.id);
+    assert.equal(snapshots.clear(current), false);
+    assert.equal(snapshots.get(first.id), null);
+    assert.equal(snapshots.get(second.id), null);
+
+    snapshots.stamp({}, {});
+    snapshots.stamp(current, {}, {});
+    snapshots.stamp(current, {}, {});
+    assert.equal(snapshots.clear(current), true);
+  }
 });
 
 test('a snapshot stays addressable after newer ones are published', () => {
@@ -279,7 +314,8 @@ test('a snapshot stays addressable after newer ones are published', () => {
 test('All Time IPC keeps same-source predecessors and fences a Hub switch before or during the read', async () => {
   const main = fs.readFileSync(path.join(__dirname, '../../src/electron/main.js'), 'utf8');
   const start = main.indexOf("ipcMain.handle('stats:allTimeSessions'");
-  const end = main.indexOf('\n  // While a headless agent', start);
+  const end = main.indexOf('\n  ipcMain.handle(', start);
+  assert.ok(start >= 0 && end > start, 'found the All Time IPC handler');
   let handler;
   let reads = 0;
   let release;

@@ -150,8 +150,7 @@ function createHub({
       else delete store.projectPages[id];
       throw error;
     }
-    if (statsListeners.size > 0) notifyStatsListeners('all-time-projects');
-    queueStatsBroadcast();
+    queueStatsBroadcast('all-time-projects');
     return result;
   }
 
@@ -208,8 +207,7 @@ function createHub({
       else delete store.fixedRanges[id];
       throw error;
     }
-    if (statsListeners.size > 0) notifyStatsListeners('fixed-ranges');
-    queueStatsBroadcast();
+    queueStatsBroadcast('fixed-ranges');
   }
   const bindHost = resolveBindHost(host, secret);
   const uploadBaselines = createUploadBaselines();
@@ -280,6 +278,7 @@ function createHub({
   const sseClients = new Set();
   const statsListeners = new Set();
   let broadcastTimer = null;
+  let queuedListenerReason = '';
   let lastSseContentKey = '';
   let lastSseStats = null;
   let streamRevision = 0;
@@ -312,17 +311,20 @@ function createHub({
     }
   }
 
-  function notifyStatsListeners(reason, stats = getStats(), at = new Date().toISOString()) {
+  function notifyStatsListeners(reason, stats, at) {
     for (const listener of statsListeners) {
       try { listener(stats, reason, at); } catch (_) { /* listener errors must not break ingest */ }
     }
   }
 
-  function broadcastStats(reason = 'update') {
-    if (broadcastTimer) {
-      clearTimeout(broadcastTimer);
-      broadcastTimer = null;
-    }
+  function cancelQueuedBroadcast() {
+    clearTimeout(broadcastTimer);
+    broadcastTimer = null;
+    queuedListenerReason = '';
+  }
+
+  function broadcastStats(reason = 'update', { listenerReason = reason, allowFreshness = false } = {}) {
+    cancelQueuedBroadcast();
     if (sseClients.size === 0 && statsListeners.size === 0) return;
     const stats = getStats();
     const at = new Date().toISOString();
@@ -335,39 +337,28 @@ function createHub({
         previousStats: lastSseStats,
         revision: ++streamRevision,
         ...sseClientKinds(sseClients),
-        allowFreshness: false
+        allowFreshness
       });
       lastSseContentKey = frames.contentKey;
       lastSseStats = stats;
       fanoutSseFrames(frames);
     }
+    if (statsListeners.size === 0) return;
     // Embedded widgets add local presentation metadata to their snapshot. Do
     // not expose the immutable SSE delta baseline to those observers.
-    notifyStatsListeners(reason, sseClients.size > 0 && statsListeners.size > 0 ? getStats() : stats, at);
+    notifyStatsListeners(listenerReason, sseClients.size > 0 ? structuredClone(stats) : stats, at);
   }
 
-  function flushQueuedStatsBroadcast() {
-    broadcastTimer = null;
-    if (sseClients.size === 0) return;
-    const stats = getStats();
-    const at = new Date().toISOString();
-    const frames = prepareSseFanout({
-      reason: 'ingest',
-      stats,
-      at,
-      lastContentKey: lastSseContentKey,
-      previousStats: lastSseStats,
-      revision: ++streamRevision,
-      ...sseClientKinds(sseClients)
-    });
-    lastSseContentKey = frames.contentKey;
-    lastSseStats = stats;
-    fanoutSseFrames(frames);
-  }
-
-  function queueStatsBroadcast() {
-    if (sseClients.size === 0 || broadcastTimer) return;
-    broadcastTimer = setTimeout(flushQueuedStatsBroadcast, Math.max(0, Number(broadcastDelayMs) || 0));
+  // One usage update can commit a device record, project pages and fixed ranges.
+  // Share one aggregation between them. Streams always report queued updates as
+  // 'ingest'; listeners get the narrower reason when no device record changed.
+  function queueStatsBroadcast(reason) {
+    if (stopping || (sseClients.size === 0 && statsListeners.size === 0)) return;
+    if (!queuedListenerReason || reason === 'ingest') queuedListenerReason = reason;
+    if (broadcastTimer) return;
+    broadcastTimer = setTimeout(() => {
+      broadcastStats('ingest', { listenerReason: queuedListenerReason, allowFreshness: true });
+    }, Math.max(0, Number(broadcastDelayMs) || 0));
   }
 
   // Transport-agnostic core: both the HTTP POST handler and the same-process
@@ -410,8 +401,7 @@ function createHub({
     }
     if (previous?.updatedAt !== record.updatedAt || dayChanged || projectsChanged) fixedRangeUploads.discard(deviceId);
     if (previous?.allTimeProjectsRevision !== record.allTimeProjectsRevision) projectUploads.discard(deviceId);
-    if (statsListeners.size > 0) notifyStatsListeners('ingest');
-    queueStatsBroadcast();
+    queueStatsBroadcast('ingest');
     return withoutFixedRangeObservation(record);
   }
 
@@ -699,8 +689,7 @@ function createHub({
         if (sseClients.size === 0) {
           lastSseContentKey = '';
           lastSseStats = null;
-          if (broadcastTimer) clearTimeout(broadcastTimer);
-          broadcastTimer = null;
+          if (statsListeners.size === 0) cancelQueuedBroadcast();
         }
       };
       client.onDrain = () => {
@@ -855,8 +844,7 @@ function createHub({
     const operation = new Promise((resolve, reject) => {
       clearTimeout(persistTimer);
       persistTimer = null;
-      if (broadcastTimer) clearTimeout(broadcastTimer);
-      broadcastTimer = null;
+      cancelQueuedBroadcast();
       for (const client of sseClients) {
         client.cleanup();
         try { client.res.end(); } catch (_) {}
@@ -895,9 +883,8 @@ function createHub({
   };
 }
 
-if (require.main === module) {
+function standaloneOptions(args, defaultDatabase = DEFAULT_DATABASE) {
   loadDotEnv();
-  const args = parseArgs(process.argv.slice(2));
   if (args.persistIntervalMs === true || (typeof args.persistIntervalMs === 'string' && !args.persistIntervalMs.trim())) {
     console.error('Hub failed to start: --persistIntervalMs requires a numeric value');
     process.exit(1);
@@ -907,10 +894,16 @@ if (require.main === module) {
   const secret = String(args.secret || process.env.TOKEN_MONITOR_SECRET || '').trim();
   const staleAfterMs = Number(args.staleAfterMs || process.env.TOKEN_MONITOR_STALE_AFTER_MS || DEFAULT_STALE_AFTER_MS);
   const persistIntervalMs = Number(args.persistIntervalMs ?? process.env.TOKEN_MONITOR_PERSIST_INTERVAL_MS ?? 0);
-  const dataFile = String(args.dataFile || process.env.TOKEN_MONITOR_DATA_FILE || DEFAULT_DATABASE);
+  const dataFile = String(args.dataFile || process.env.TOKEN_MONITOR_DATA_FILE || defaultDatabase);
 
   const syncSessionTitles = syncSessionTitlesEnabled(args.syncSessionTitles ?? args['sync-session-titles'] ?? process.env.TOKEN_MONITOR_SYNC_SESSION_TITLES);
-  const hub = createHub({ port, host, deployment: 'standalone', secret, staleAfterMs, dataFile, syncSessionTitles, persistIntervalMs });
+  return { port, host, deployment: 'standalone', secret, staleAfterMs, dataFile, syncSessionTitles, persistIntervalMs };
+}
+
+function runStandalone(args, defaultDatabase) {
+  const options = standaloneOptions(args, defaultDatabase);
+  const { dataFile, persistIntervalMs, secret } = options;
+  const hub = createHub(options);
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => {
       hub.stop().catch((error) => {
@@ -932,4 +925,6 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createHub, resolveBindHost };
+if (require.main === module) runStandalone(parseArgs(process.argv.slice(2)));
+
+module.exports = { createHub, resolveBindHost, runStandalone, standaloneOptions };

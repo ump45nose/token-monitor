@@ -133,7 +133,7 @@ function normalizeTimeMetrics(value) {
 // Grok, Tencent Buddy and Cherry Studio chat ledgers also emit independent reasoning.
 // Gemini CLI `thoughts` are a separate additive bucket; `output` is candidates only.
 // Magpie `out` includes `reasoning`, and the fork splits `reasoning` out into a disjoint bucket.
-const TOKSCALE_DISJOINT_REASONING_CLIENTS = new Set([REASONIX_CLIENT, 'antigravity', 'codex', 'droid', 'dsh', 'grok', 'gemini', 'zcode', 'opencode', 'muse', 'codebuddy', 'workbuddy', 'cherrystudio', 'hermes', 'jcode', 'junie', 'qoder', 'qodercn', 'mistral', 'magpie']);
+const TOKSCALE_DISJOINT_REASONING_CLIENTS = new Set([REASONIX_CLIENT, 'antigravity', 'codex', 'droid', 'dsh', 'grok', 'gemini', 'zcode', 'opencode', 'muse', 'codebuddy', 'workbuddy', 'cherrystudio', 'hermes', 'jcode', 'junie', 'qoder', 'qodercn', 'mistral', 'raven', 'magpie']);
 
 function hasDisjointReasoning(client) {
   return TOKSCALE_DISJOINT_REASONING_CLIENTS.has(normalizeTokscaleClientName(client));

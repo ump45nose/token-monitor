@@ -24,12 +24,14 @@ const MODE_STRUCTURAL_KEYS = Object.freeze([
   'hubUrl',
   'secret',
   'hubHostPort',
+  'hubHostHttpsUrl',
   'hubHostSecret',
   'deviceId'
 ]);
 const USAGE_STRUCTURAL_KEYS = Object.freeze([
   'clients',
   'codexDotsEnabled',
+  'codexCloudEnabled',
   'customScanPaths',
   'allTimeSince',
   'collectionIntervalMs',
@@ -47,6 +49,7 @@ const USAGE_STRUCTURAL_KEYS = Object.freeze([
 const USAGE_CONFIG_FINGERPRINT_KEYS = Object.freeze([
   'clients',
   'codexDotsEnabled',
+  'codexCloudEnabled',
   'nativeRangesEnabled', 'dailySessionSyncEnabled',
   'weekStartsOn',
   'customScanPaths',
@@ -106,6 +109,7 @@ function usageConfigFromSettings(settings = {}, context = {}) {
   return {
     clients: clientsCsvForSetting(settings.clients),
     codexDotsEnabled: settings.codexDotsEnabled === true,
+    codexCloudEnabled: settings.codexCloudEnabled === true,
     codexDotsVisible: settings.codexDotsVisible !== false,
     customScanPaths: normalizeCustomScanPaths(settings.customScanPaths),
     allTimeSince: normalizeAllTimeSince(settings.allTimeSince),
